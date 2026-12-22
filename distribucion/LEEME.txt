@@ -8,7 +8,7 @@ QUÉ HACE
 - Isla dinámica: una píldora con la hora que se abre al acercar el ratón. Trae volumen, música, micrófono, calendario, clima, temporizador, recordatorios, estado del equipo, estante de archivos y capturas, portapapeles y traductor, que corrige las erratas antes de traducir. La rueda del ratón pasa de una página a otra. Se apaga o se cambia de sitio en Gestión, Isla dinámica.
 - Sonido: mezclador junto al reloj con el volumen de cada aplicación. La rueda del ratón sobre el icono sube o baja; el clic central silencia.
 - Micrófono: icono verde si alguien te escucha y rojo en silencio. Dice qué aplicaciones lo usan y lo silencia para todas o para una. Al cerrar Ascua se devuelve como estaba.
-- Apariencia: tema claro, oscuro o el de Windows, y el color del fondo de pantalla o uno fijo.
+- Apariencia: tema claro, oscuro o el de Windows, y el color del fondo de pantalla o uno fijo. Con Wallpaper Engine, cada fondo animado conserva su primer color.
 - Perfiles: guarda hasta tres formas de tener Ascua y cambia entre ellas con un clic.
 - Avisos y atajos: notificación si el equipo se calienta o un disco se llena, y atajos con Ctrl + Alt + Mayús (M Mirador, V mezclador, P siguiente perfil, C isla, S silenciar el micrófono). Vienen apagados.
 - Se detiene sola cuando algo la tapa o hay un juego a pantalla completa.
@@ -45,7 +45,7 @@ WHAT IT DOES
 - Dynamic island: a pill with the time that opens when the mouse gets close. It has volume, music, microphone, calendar, weather, timer, reminders, computer status, a shelf for files and screenshots, clipboard and a translator that fixes typos first. The mouse wheel moves between pages. Turn it off or move it in settings, Dynamic island.
 - Sound: a mixer next to the clock with the volume of each app. The mouse wheel over the icon turns it up or down; a middle click mutes.
 - Microphone: a green icon if someone is listening and red when muted. It tells you which apps use it and mutes it for all or one. When Ascua closes, it is left as it was.
-- Appearance: light, dark or the Windows theme, and the wallpaper color or a fixed one.
+- Appearance: light, dark or the Windows theme, and the wallpaper color or a fixed one. With Wallpaper Engine, each animated wallpaper keeps its first color.
 - Profiles: save up to three ways of having Ascua and switch between them with one click.
 - Alerts and shortcuts: a notification if the computer gets hot or a disk fills up, and shortcuts with Ctrl + Alt + Shift (M Dashboard, V mixer, P next profile, C island, S mute the microphone). They are off by default.
 - It pauses by itself when something covers it or a game runs in full screen.
@@ -82,7 +82,7 @@ O QUE FAZ
 - Ilha dinâmica: uma pílula com a hora que abre ao aproximar o mouse. Traz volume, música, microfone, calendário, clima, timer, lembretes, estado do computador, estante de arquivos e capturas, área de transferência e tradutor, que corrige os erros antes de traduzir. A roda do mouse passa de uma página a outra. Desligue ou mude de lugar nas configurações, Ilha dinâmica.
 - Som: mixer ao lado do relógio com o volume de cada aplicativo. A roda do mouse sobre o ícone aumenta ou diminui; o clique do meio silencia.
 - Microfone: ícone verde se alguém escuta você e vermelho no mudo. Diz quais aplicativos o usam e o silencia para todos ou para um. Ao fechar o Ascua, volta como estava.
-- Aparência: tema claro, escuro ou o do Windows, e a cor do papel de parede ou uma fixa.
+- Aparência: tema claro, escuro ou o do Windows, e a cor do papel de parede ou uma fixa. Com o Wallpaper Engine, cada fundo animado mantém sua primeira cor.
 - Perfis: guarde até três formas de ter o Ascua e troque entre elas com um clique.
 - Avisos e atalhos: notificação se o computador esquentar ou um disco encher, e atalhos com Ctrl + Alt + Shift (M Painel, V mixer, P próximo perfil, C ilha, S silenciar o microfone). Vêm desligados.
 - Pausa sozinho quando algo o cobre ou há um jogo em tela cheia.

@@ -233,8 +233,22 @@ fn leer_fondo() -> bool {
                     *visto = huella;
                     return false;
                 }
-                let Some(t) = (unsafe { muestrear_escritorio() }) else {
-                    return false;
+                let archivo = crate::config::carpeta().join("colores.txt");
+                let guardados = std::fs::read_to_string(&archivo).unwrap_or_default();
+                // El primer color de cada fondo se guarda: reiniciar no lo cambia, aunque el video vaya por otra parte.
+                let t = match guardado(&guardados, &huella) {
+                    Some(t) => Some(t),
+                    None => {
+                        let Some(t) = (unsafe { muestrear_escritorio() }) else {
+                            return false;
+                        };
+                        // Sin saber que fondo es (`motor` a secas) o sin color (aun cargando) no se guarda nada.
+                        if let Some(t) = t.filter(|_| huella.starts_with("motor|")) {
+                            // Si no se puede escribir, el color vale mientras Ascua siga abierta.
+                            let _ = std::fs::write(&archivo, anotar(&guardados, &huella, t));
+                        }
+                        t
+                    }
                 };
                 *HUELLA.lock().unwrap_or_else(|e| e.into_inner()) = huella;
                 return poner_tono(t);
@@ -263,6 +277,27 @@ fn leer_fondo() -> bool {
         *h = huella;
     }
     poner_tono(muestrear_imagen(&ruta))
+}
+
+/// Fondos cuyo color se recuerda; al pasar de ahi se olvida el mas antiguo.
+const RECORDADOS: usize = 64;
+
+/// El color guardado de `huella`. Cada linea: matiz, saturacion y fondo, separados por tabuladores; las rotas se ignoran.
+fn guardado(texto: &str, huella: &str) -> Option<(f64, f64)> {
+    texto.lines().find_map(|l| {
+        let mut p = l.splitn(3, '\t');
+        let (h, s): (f64, f64) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
+        (p.next()? == huella && (0.0..360.0).contains(&h) && (0.0..=1.0).contains(&s)).then_some((h, s))
+    })
+}
+
+/// `texto` con el color de `huella` al final.
+fn anotar(texto: &str, huella: &str, (h, s): (f64, f64)) -> String {
+    let mut v: Vec<&str> = texto.lines().filter(|l| l.splitn(3, '\t').nth(2).is_some_and(|f| f != huella)).collect();
+    v.drain(..v.len().saturating_sub(RECORDADOS - 1));
+    let nueva = format!("{h}\t{s}\t{huella}");
+    v.push(&nueva);
+    v.join("\n") + "\n"
 }
 
 fn muestrear_imagen(ruta: &str) -> Option<(f64, f64)> {
@@ -569,6 +604,20 @@ mod pruebas {
         assert!(debe_muestrear_motor("motor|a.mp4", "motor|b.mp4", "motor|b.mp4"));
         assert!(!debe_muestrear_motor("motor|a.mp4", "motor|a.mp4", "motor|a.mp4"));
         assert!(!debe_muestrear_motor("motor", "motor", "motor"));
+    }
+
+    /// Lo que pidio el usuario: cada fondo animado se queda con su primer color, tambien al reiniciar.
+    #[test]
+    fn cada_fondo_recuerda_su_color() {
+        let uno = anotar("", "motor|a.mp4", (210.0, 0.5));
+        let dos = anotar(&uno, "motor|b.mp4", (30.25, 1.0));
+        assert_eq!((guardado(&dos, "motor|a.mp4"), guardado(&dos, "motor|b.mp4"), guardado(&dos, "motor|c.mp4")), (Some((210.0, 0.5)), Some((30.25, 1.0)), None));
+        assert_eq!(anotar(&dos, "motor|a.mp4", (1.0, 0.5)).lines().count(), 2, "no se repite");
+        for roto in ["", "x\ty\tmotor|a.mp4", "400\t0.5\tmotor|a.mp4", "10\tNaN\tmotor|a.mp4", "10\t0.5"] {
+            assert_eq!(guardado(roto, "motor|a.mp4"), None, "{roto:?}");
+        }
+        let muchos = (0..200).fold(String::new(), |t, i| anotar(&t, &format!("motor|{i}"), (1.0, 0.5)));
+        assert_eq!((muchos.lines().count(), guardado(&muchos, "motor|199"), guardado(&muchos, "motor|0")), (RECORDADOS, Some((1.0, 0.5)), None));
     }
 
     #[test]
