@@ -274,9 +274,7 @@ impl Trabajo {
         let flujo = esperar(pide(referencia, 6)?)?;
         let mut p: Obj = null_mut();
         let flujo = obj(CreateStreamOverRandomAccessStream(flujo.0, IID_FLUJO.ptr(), &mut p), p)?;
-        if !segura(&flujo) {
-            return None;
-        }
+        let flujo = copia_segura(&flujo)?;
         let (mut img, mut hoja, mut g) = (null_mut(), null_mut(), null_mut());
         if GdipCreateBitmapFromStream(flujo.0, &mut img) != 0 || img.is_null() {
             return None;
@@ -312,21 +310,31 @@ impl Drop for Trabajo {
 }
 
 /// Topes de una caratula: bytes y pixeles de lado.
-const BYTES_MAX: u64 = 8 << 20;
+const BYTES_MAX: usize = 8 << 20;
 const LADO_MAX: u32 = 4096;
 
-/// Mira el tamano y el comienzo de la imagen antes de dejarsela al lector de Windows.
-unsafe fn segura(flujo: &Com) -> bool {
-    let mut datos = [0u64; 10]; // STATSTG: el tamano va en el tercero
-    let datos_de: unsafe extern "system" fn(Obj, *mut u64, u32) -> i32 = std::mem::transmute(metodo(flujo.0, 12));
+/// Copia la imagen en memoria propia, con tope, y la revisa ahi: el flujo es de otro programa y podria decir un tamano y dar
+/// otro, o cambiar entre la revision y la lectura. El lector de Windows solo recibe la copia.
+unsafe fn copia_segura(flujo: &Com) -> Option<Com> {
     let leer: unsafe extern "system" fn(Obj, *mut u8, u32, *mut u32) -> i32 = std::mem::transmute(metodo(flujo.0, 3));
-    let ir: unsafe extern "system" fn(Obj, i64, u32, *mut u64) -> i32 = std::mem::transmute(metodo(flujo.0, 5));
-    let (mut b, mut n) = ([0u8; 24], 0u32);
-    datos_de(flujo.0, datos.as_mut_ptr(), 1) >= 0
-        && (1..=BYTES_MAX).contains(&datos[2])
-        && leer(flujo.0, b.as_mut_ptr(), b.len() as u32, &mut n) >= 0
-        && ir(flujo.0, 0, 0, null_mut()) >= 0
-        && conocida(&b[..(n as usize).min(b.len())])
+    let (mut todo, mut trozo) = (Vec::new(), vec![0u8; 64 << 10]);
+    loop {
+        let mut n = 0u32;
+        if leer(flujo.0, trozo.as_mut_ptr(), trozo.len() as u32, &mut n) < 0 {
+            return None;
+        }
+        if n == 0 {
+            break;
+        }
+        todo.extend_from_slice(&trozo[..(n as usize).min(trozo.len())]);
+        if todo.len() > BYTES_MAX {
+            return None;
+        }
+    }
+    if !conocida(&todo) {
+        return None;
+    }
+    obj(0, SHCreateMemStream(todo.as_ptr(), todo.len() as u32)) // Windows guarda su propia copia
 }
 
 /// Solo PNG, JPEG, GIF y BMP, y sin medidas desproporcionadas cuando la cabecera las dice. Fuera quedan los metarchivos
@@ -339,7 +347,7 @@ fn conocida(b: &[u8]) -> bool {
         return medida(16, true) && medida(20, true);
     }
     if b.starts_with(b"BM") {
-        return medida(18, false); // el alto queda fuera de lo leido: se comprueba al abrirla
+        return medida(18, false) && medida(22, false);
     }
     b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")
 }
@@ -370,21 +378,20 @@ fn nombre_de(id: &str) -> String {
 mod pruebas {
     use super::*;
 
-    /// Con un flujo de Windows de verdad: el tamano se lee bien y el lector lo recibe desde el principio.
+    /// Con flujos de Windows de verdad: lo que llega al lector es la copia revisada, entera y desde el principio.
     #[test]
-    fn la_caratula_se_revisa_sin_gastar_el_flujo() {
+    fn la_caratula_se_copia_con_tope_y_se_revisa_en_la_copia() {
         unsafe {
-            let h = LoadLibraryExW(w("shlwapi.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-            let crear: unsafe extern "system" fn(*const u8, u32) -> Obj = std::mem::transmute(GetProcAddress(h, b"SHCreateMemStream\0".as_ptr()));
-            let abre = |b: &[u8]| Com(crear(b.as_ptr(), b.len() as u32));
-            let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[7; 60]].concat();
-            let f = abre(&jpeg);
-            assert!(segura(&f) && segura(&f), "tras revisarla vuelve al principio");
-            assert!(segura(&abre(&jpeg[..10])), "mas corta que la cabecera");
-            assert!(!segura(&abre(&[0xD7, 0xCD, 0xC6, 0x9A, 0, 0])));
-            let mut grande = jpeg.clone();
-            grande.resize(BYTES_MAX as usize + 1, 0);
-            assert!(!segura(&abre(&grande)) && segura(&abre(&grande[..BYTES_MAX as usize])));
+            let pasa = |b: &[u8]| copia_segura(&Com(SHCreateMemStream(b.as_ptr(), b.len() as u32)));
+            let mut foto = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[7; 200_000]].concat();
+            let otra = copia_segura(&pasa(&foto).unwrap()).unwrap();
+            let leer: unsafe extern "system" fn(Obj, *mut u8, u32, *mut u32) -> i32 = std::mem::transmute(metodo(otra.0, 3));
+            let (mut v, mut n) = (vec![0u8; foto.len() + 9], 0u32);
+            leer(otra.0, v.as_mut_ptr(), v.len() as u32, &mut n);
+            assert!(n as usize == foto.len() && v[..foto.len()] == foto[..]);
+            assert!(pasa(&[0xD7, 0xCD, 0xC6, 0x9A, 0, 0]).is_none());
+            foto.resize(BYTES_MAX + 1, 0);
+            assert!(pasa(&foto).is_none() && pasa(&foto[..BYTES_MAX]).is_some());
         }
     }
 
@@ -393,7 +400,7 @@ mod pruebas {
         let png = |an: u32, al: u32| [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &an.to_be_bytes(), &al.to_be_bytes()].concat();
         assert!(conocida(&png(640, 640)) && conocida(&[0xFF, 0xD8, 0xFF, 0xE0]) && conocida(b"GIF89a"));
         assert!(!conocida(&png(60_000, 60_000)) && !conocida(&png(0, 10)) && !conocida(&png(9, 9)[..18]));
-        let bmp = |an: i32| [b"BM".as_slice(), &[0; 16], &an.to_le_bytes()].concat();
+        let bmp = |an: i32| [b"BM".as_slice(), &[0; 16], &an.to_le_bytes(), &(-300i32).to_le_bytes()].concat();
         assert!(conocida(&bmp(300)) && !conocida(&bmp(i32::MIN)));
         // Metarchivos, vacio y basura.
         assert!(![&[0xD7, 0xCD, 0xC6, 0x9A][..], &[1, 0, 0, 0], b"", b"RIFF"].iter().any(|b| conocida(b)));

@@ -32,7 +32,7 @@ pub struct Canal {
     pub ruta: String,
     pub vol: f32,
     pub mudo: bool,
-    sesiones: Vec<Com>,
+    pub(crate) sesiones: Vec<Com>,
     medidores: Vec<Com>,
 }
 

@@ -132,7 +132,7 @@ impl Nitidez {
     }
 
     /// Lo que tape la barra (Inicio, un juego) tapa tambien los iconos.
-    unsafe fn encima(&self, barra: HWND) {
+    pub unsafe fn encima(&self, barra: HWND) {
         let sobre = GetWindow(barra, GW_HWNDPREV);
         if self.visible && sobre != self.hwnd {
             let sitio = if sobre.is_null() { -1isize as HWND } else { sobre };

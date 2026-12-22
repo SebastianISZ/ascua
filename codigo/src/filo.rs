@@ -146,13 +146,12 @@ impl Filo {
         }
     }
 
-    /// Pone el borde y la placa de los bloques de la barra `h`, que ocupa `r` y de la que asoma la fraccion `asoma`.
-    pub unsafe fn poner(&mut self, h: HWND, r: &RECT, t: Trazo, asoma: f64) {
-        if asoma <= 0.0 {
-            return self.ocultar();
-        }
-        if self.hwnd.is_null() || t.bloques.is_empty() {
-            return self.ocultar();
+    /// Pone el borde y la placa de los bloques de la barra `h`, que ocupa `r` y de la que asoma la fraccion `asoma`. true si
+    /// acaba de subir encima de todo: los iconos tienen que volver a ponerse delante.
+    pub unsafe fn poner(&mut self, h: HWND, r: &RECT, t: Trazo, asoma: f64) -> bool {
+        if asoma <= 0.0 || self.hwnd.is_null() || t.bloques.is_empty() {
+            self.ocultar();
+            return false;
         }
         let (sitio, ahora) = ((r.left, r.top, r.right, r.bottom), GetTickCount64());
         let igual = self.puesto.as_ref().map_or(false, |p| p.0 == sitio && p.1 == t);
@@ -167,10 +166,21 @@ impl Filo {
                 self.puesto = Some((sitio, t, c));
             }
         }
+        let mover = |tras: HWND| SetWindowPos(self.hwnd, tras, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // Al abrir Inicio sobre un juego, Windows pasa la barra a una capa superior donde no se la puede seguir: ponerse
+        // «debajo de ella» dejaba la placa detras del juego. Alli basta con ir encima de las demas ventanas.
+        if otra_capa(h, self.hwnd) {
+            let baja = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0;
+            if baja {
+                mover(-1isize as HWND);
+            }
+            return baja;
+        }
         // Justo debajo de la barra: lo que la tape (Inicio, un juego) tapa tambien el borde.
         if GetWindow(h, GW_HWNDNEXT) != self.hwnd {
-            SetWindowPos(self.hwnd, h, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            mover(h);
         }
+        false
     }
 
     unsafe fn dibujar(&self, s: Sitio, t: &Trazo, colores: &[u32]) -> bool {
@@ -216,6 +226,13 @@ impl Filo {
         DeleteDC(dc);
         bien
     }
+}
+
+/// true si Windows tiene las dos ventanas en capas distintas. La consulta no esta documentada: sin ella, false.
+unsafe fn otra_capa(a: HWND, b: HWND) -> bool {
+    static HAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let (mut x, mut y) = (0u32, 0u32);
+    *HAY.get_or_init(|| existe("user32.dll", "GetWindowBand")) && GetWindowBand(a, &mut x) != 0 && GetWindowBand(b, &mut y) != 0 && x != y
 }
 
 impl Drop for Filo {

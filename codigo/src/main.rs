@@ -454,7 +454,10 @@ unsafe fn formar_barra(e: &mut Estado) {
     e.bloques.clone_from(&bloques);
     if let Some(f) = e.filo.as_mut() {
         let caja = recorte::caja(modo, r.bottom - r.top, e.esc, recorte::arriba(&r));
-        f.poner(h, &r, filo::Trazo { caja, bloques, grosor: recorte::grosor(e.esc), nivel: e.cfg.traslucida, tinte: tema::color_barra(), oscura: tema::barra_oscura() }, asoma);
+        let subio = f.poner(h, &r, filo::Trazo { caja, bloques, grosor: recorte::grosor(e.esc), nivel: e.cfg.traslucida, tinte: tema::color_barra(), oscura: tema::barra_oscura() }, asoma);
+        if let Some(n) = e.iconos.as_ref().filter(|_| subio) {
+            n.encima(h);
+        }
     }
     if let Some(n) = e.iconos.as_mut().filter(|_| asoma > 0.0) {
         n.acompasar(h, &r, asoma);

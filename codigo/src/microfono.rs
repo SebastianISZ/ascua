@@ -20,7 +20,7 @@ struct Silencio {
     previos: Vec<String>,
     /// Aplicaciones (su ruta) que callo Ascua con el silencio general.
     callados: Vec<String>,
-    /// Mientras el silencio general esta pedido: los microfonos que se vieron en silencio y si siguen conectados.
+    /// Mientras el silencio general esta pedido: sus microfonos, y si se vio cada uno en silencio desde que se conecto.
     cerrados: Option<Vec<(String, bool)>>,
 }
 static SILENCIO: Mutex<Silencio> = Mutex::new(Silencio { previos: Vec::new(), callados: Vec::new(), cerrados: None });
@@ -53,9 +53,9 @@ unsafe fn identificador(d: &Com) -> String {
     t
 }
 
-/// Que hacer con cada microfono (`mudo` ahora) para alternarlos todos: el silencio que se pone en cada uno.
-fn repartir(ahora: &[(String, bool)], previos: &mut Vec<String>) -> Vec<bool> {
-    if ahora.iter().any(|m| !m.1) {
+/// Que hacer con cada microfono (`mudo` ahora) para cerrarlos todos o abrirlos: el silencio que se pone en cada uno.
+fn repartir(cerrar: bool, ahora: &[(String, bool)], previos: &mut Vec<String>) -> Vec<bool> {
+    if cerrar {
         *previos = ahora.iter().filter(|m| m.1).map(|m| m.0.clone()).collect();
         return vec![true; ahora.len()];
     }
@@ -92,15 +92,17 @@ fn conciliar(ahora: &[(String, Option<bool>)], e: &mut Silencio) -> Vec<usize> {
     }
     let mut faltan = Vec::new();
     for (i, m) in ahora.iter().enumerate() {
-        let conocido = suyos.iter().any(|s| s.0 == m.0);
-        if m.1 == Some(true) && !conocido {
-            e.previos.push(m.0.clone()); // llego ya en silencio: se deja asi al abrir
-            suyos.push((m.0.clone(), true));
-        } else if m.1 != Some(true) && !(conocido && m.1.is_none()) {
-            faltan.push(i);
+        match (suyos.iter().find(|s| s.0 == m.0).map(|s| s.1), m.1) {
+            (None, Some(true)) => {
+                e.previos.push(m.0.clone()); // llego ya en silencio: se deja asi al abrir
+                suyos.push((m.0.clone(), true));
+            }
+            (_, Some(true)) | (Some(true), None) => {}
+            _ => faltan.push(i),
         }
     }
-    suyos.iter_mut().for_each(|s| s.1 = ahora.iter().any(|m| m.0 == s.0));
+    // Desconectado y de vuelta, hay que volver a verlo en silencio antes de creer que alguien lo abrio a proposito.
+    suyos.iter_mut().for_each(|s| s.1 = ahora.iter().any(|m| m.0 == s.0 && (m.1 == Some(true) || s.1 && m.1.is_none())));
     faltan
 }
 
@@ -132,7 +134,8 @@ unsafe fn repasar_con(dispositivos: &Com, nombres: &mut Nombres, e: &mut Silenci
     let micros = todos(dispositivos);
     let ahora = poner_al_dia(&micros, e);
     let (mudo, mut v) = (apagados(&ahora), usos(&micros, true, nombres));
-    let callar = mudo || e.cerrados.is_some();
+    let pedido = e.cerrados.is_some();
+    let callar = mudo || pedido;
     // Una lectura fallida no devuelve la voz a nadie: tiene que verse un microfono abierto.
     let abierto = !callar && ahora.iter().any(|m| m.1 == Some(false));
     for c in v.iter_mut() {
@@ -147,7 +150,9 @@ unsafe fn repasar_con(dispositivos: &Com, nombres: &mut Nombres, e: &mut Silenci
             e.callados.retain(|r| *r != c.ruta);
         }
     }
-    (mudo, v)
+    // Si un microfono no acepta el silencio, nadie oye igualmente cuando estan calladas todas las que lo usan.
+    let sordas = || v.iter().flat_map(|c| &c.sesiones).all(|s| leer_i32(s, 6) == Some(1));
+    (mudo || pedido && !micros.is_empty() && sordas(), v)
 }
 
 /// Silencia todos los microfonos o los abre. Devuelve si quedaron en silencio; None si no hay ninguno.
@@ -158,25 +163,20 @@ pub unsafe fn alternar_en(dispositivos: &Com, nombres: &mut Nombres) -> Option<b
         return None;
     }
     let ahora: Vec<(String, bool)> = poner_al_dia(&v, &mut e).into_iter().map(|m| (m.0, m.1 == Some(true))).collect();
-    let cerrar = ahora.iter().any(|m| !m.1);
-    let recordar = e.cerrados.is_some().then(|| e.previos.clone());
-    let nuevo = repartir(&ahora, &mut e.previos);
-    if let (true, Some(p)) = (cerrar, recordar) {
-        e.previos = p; // ya estaba pedido: los que silencio Ascua no cuentan como silenciados de antes
-    }
+    // Manda lo que se pidio, no lo que se logro: con un microfono que no acepta el silencio tambien se puede abrir.
+    let cerrar = e.cerrados.is_none() && ahora.iter().any(|m| !m.1);
+    let nuevo = repartir(cerrar, &ahora, &mut e.previos);
     v.iter().zip(&nuevo).for_each(|((_, _, g), m)| poner_i32(g, 14, *m as i32));
-    // Se dice lo que quedo de verdad, no lo que se pidio.
-    let mudo = apagados(&leidos(&v));
-    e.cerrados = (cerrar && mudo).then(|| v.iter().map(|m| (m.0.clone(), true)).collect());
-    if !mudo && e.callados.is_empty() {
+    let quedo = leidos(&v);
+    e.cerrados = cerrar.then(|| quedo.iter().map(|m| (m.0.clone(), m.1 == Some(true))).collect());
+    if !cerrar && !apagados(&quedo) && e.callados.is_empty() {
         // Nadie recuerda quien las callo (Ascua se cerro de golpe) y se pidio que se oiga.
         let mut c = usos(&v, true, nombres);
         if c.iter().all(|c| c.mudo) {
             c.iter_mut().for_each(|c| c.silenciar(false));
         }
     }
-    repasar_con(dispositivos, nombres, &mut e);
-    Some(mudo)
+    Some(repasar_con(dispositivos, nombres, &mut e).0) // lo que quedo de verdad
 }
 
 /// true si Ascua mantiene el silencio general: hay que seguir mirando por si se conecta otro microfono.
@@ -289,14 +289,14 @@ mod pruebas {
     fn silenciar_todo_y_volver_deja_cada_uno_como_estaba() {
         let m = |v: &[(&str, bool)]| v.iter().map(|x| (x.0.to_string(), x.1)).collect::<Vec<_>>();
         let mut p = Vec::new();
-        assert_eq!(repartir(&m(&[("a", false), ("b", true)]), &mut p), [true, true]);
+        assert_eq!(repartir(true, &m(&[("a", false), ("b", true)]), &mut p), [true, true]);
         assert_eq!(p, ["b"]);
-        assert_eq!(repartir(&m(&[("a", true), ("b", true)]), &mut p), [false, true]);
+        assert_eq!(repartir(false, &m(&[("a", true), ("b", true)]), &mut p), [false, true]);
         // Tras reiniciar Ascua, o si solo queda el que ya estaba en silencio: se abren.
-        assert_eq!(repartir(&m(&[("a", true), ("b", true)]), &mut p), [false, false]);
+        assert_eq!(repartir(false, &m(&[("a", true), ("b", true)]), &mut p), [false, false]);
         p = vec!["b".into()];
-        assert_eq!(repartir(&m(&[("b", true)]), &mut p), [false]);
-        assert!(repartir(&[], &mut p).is_empty());
+        assert_eq!(repartir(false, &m(&[("b", true)]), &mut p), [false]);
+        assert!(repartir(false, &[], &mut p).is_empty());
     }
 
     /// Con todo en silencio, conectar otro microfono lo dejaba abierto y devolvia la voz a las aplicaciones.
@@ -311,8 +311,10 @@ mod pruebas {
         // No poder leerlo no es estar abierto; desconectado y de vuelta, se silencia otra vez.
         assert!(conciliar(&m(&[("a", None)]), &mut e).is_empty() && e.cerrados.is_some());
         assert!(conciliar(&[], &mut e).is_empty());
+        assert_eq!(conciliar(&m(&[("a", None)]), &mut e), [0], "de vuelta y sin poder leerlo: se insiste");
         assert_eq!(conciliar(&m(&[("a", Some(false))]), &mut e), [0]);
-        assert!(e.cerrados.is_some());
+        assert_eq!(conciliar(&m(&[("a", Some(false))]), &mut e), [0], "no acepta el silencio: sigue pedido");
+        assert!(conciliar(&m(&[("a", Some(true))]), &mut e).is_empty() && e.cerrados.is_some());
         // Abierto desde Windows: la persona manda.
         assert!(conciliar(&m(&[("a", Some(false))]), &mut e).is_empty() && e.cerrados.is_none());
     }

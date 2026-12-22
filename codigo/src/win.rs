@@ -514,6 +514,10 @@ macro_rules! api {
     };
 }
 
+api! { "shlwapi.dll";
+    fn SHCreateMemStream(datos: *const u8, n: u32) -> *mut c_void;
+}
+
 api! { "pdh.dll";
     fn PdhOpenQueryW(src: *const u16, user: usize, q: *mut PDH_HQUERY) -> i32;
     fn PdhAddEnglishCounterW(q: PDH_HQUERY, ruta: *const u16, user: usize, c: *mut PDH_HCOUNTER) -> i32;
@@ -534,6 +538,7 @@ api! { "user32.dll";
     fn KillTimer(h: HWND, id: usize) -> BOOL;
     fn UpdateLayeredWindow(h: HWND, destino: HDC, pos: *mut POINT, tam: *mut SIZE, origen: HDC, pos_origen: *mut POINT, clave: u32, mezcla: *mut BLENDFUNCTION, flags: u32) -> BOOL;
     fn UpdateLayeredWindowIndirect(h: HWND, info: *const UPDATELAYEREDWINDOWINFO) -> BOOL;
+    fn GetWindowBand(h: HWND, capa: *mut u32) -> BOOL;
     fn SetWindowPos(h: HWND, despues: HWND, x: i32, y: i32, w: i32, alto: i32, flags: u32) -> BOOL;
     fn ShowWindow(h: HWND, cmd: i32) -> BOOL;
     fn DestroyWindow(h: HWND) -> BOOL;
