@@ -24,16 +24,19 @@ O Ascua é um aplicativo gratuito para Windows que reúne em um só lugar o que 
 
 ## Para que serve?
 
-- **Barra de tarefas.** Oito estilos: normal, transparente, vidro, sólido, ilhas, pílulas, flutuante e abas. Também pode se ocultar enquanto você não a usa.
-- **Painel.** Na área de trabalho, com hora, processador, memória, placa de vídeo, disco, rede e os programas que mais gastam.
+- **Barra de tarefas.** Oito estilos: normal, transparente, vidro, sólido, ilhas, pílulas, flutuante e abas. Os que a recortam têm uma borda fina. Tem três níveis de transparência e pode se ocultar enquanto você não a usa.
+- **Painel.** Na área de trabalho, com hora, processador, memória, placa de vídeo, todos os discos, rede, bateria e os programas que mais gastam. Fica onde você quiser, em três tamanhos, e pode desenhar o último minuto.
 - **Som.** Mixer ao lado do relógio com o volume de cada aplicativo. A roda do mouse o altera e o clique do meio silencia.
 - **Aparência.** Tema claro, escuro ou o do Windows, e um tom de cor a seu gosto.
+- **Perfis.** Guarde até três formas de ter o Ascua, como Trabalho e Jogo, e troque com um clique.
+- **Avisos e atalhos.** Uma notificação se o computador esquentar ou um disco encher, e atalhos de teclado. Vêm desligados.
 - **Economia.** Pausa sozinho quando algo o cobre ou há um jogo em tela cheia.
 
 ## As janelas
 
 <table>
 <tr><td width="50%" align="center"><img src="imagenes/pt/piezas.webp" alt="Painel, mixer e menu da raposa" width="100%"><br><sub>Painel, mixer e menu da raposa</sub></td><td width="50%" align="center"><img src="imagenes/pt/temas.webp" alt="Tema claro e escuro" width="100%"><br><sub>Tema claro e escuro</sub></td></tr>
+<tr><td align="center"><img src="imagenes/pt/perfiles.webp" alt="Perfis" width="100%"><br><sub>Perfis</sub></td><td align="center"><img src="imagenes/pt/avisos.webp" alt="Avisos e atalhos" width="100%"><br><sub>Avisos e atalhos</sub></td></tr>
 <tr><td align="center"><img src="imagenes/pt/general.webp" alt="Idioma, inicialização e privacidade" width="100%"><br><sub>Idioma, inicialização e privacidade</sub></td><td align="center"><img src="imagenes/pt/instalador.webp" alt="O instalador" width="100%"><br><sub>O instalador</sub></td></tr>
 </table>
 
@@ -65,7 +68,7 @@ O mesmo arquivo serve para atualizar e mantém seus ajustes. Para remover: Confi
 ## Requisitos
 
 - Windows 11 de 64 bits. Também instala no Windows 10 (versão 2004 ou posterior), mas não foi testado nele.
-- Foi testado em um só computador, com processador AMD.
+- Foi testado em um só computador de mesa, com processador AMD e um monitor. A bateria e o segundo monitor estão programados, mas sem teste.
 - A temperatura e a ventoinha lidas da placa-mãe só são oferecidas em placas ASUS com o chip NCT6798D. São ativadas em **Desempenho** e o Windows pede permissão.
 
 ## Privacidade e segurança

@@ -99,8 +99,47 @@ pub unsafe fn aplicar(modo: u8) {
     }
 }
 
+pub use crate::config::OPACIDAD;
+static NIVEL: AtomicU8 = AtomicU8::new(0);
+
+/// Deja ver lo que hay detras de la barra. El «transparente» de Windows casi no se nota en Windows 11: lo tapa el fondo que
+/// dibuja la propia barra. Esto es una propiedad normal de la ventana y se quita igual de facil.
+pub unsafe fn opacidad(nivel: u8) {
+    let nivel = nivel.min(OPACIDAD.len() as u8 - 1);
+    let previo = NIVEL.swap(nivel, Ordering::Relaxed);
+    if nivel == 0 {
+        if previo != 0 {
+            opaca();
+        }
+        return;
+    }
+    for h in barras() {
+        let ex = GetWindowLongW(h, GWL_EXSTYLE);
+        let falta = ex as u32 & WS_EX_LAYERED == 0; // barra nueva: el Explorador se reinicio o se conecto un monitor
+        if falta {
+            SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as i32);
+        }
+        if falta || nivel != previo {
+            SetLayeredWindowAttributes(h, 0, OPACIDAD[nivel as usize], 2); // LWA_ALPHA
+        }
+    }
+}
+
+/// Quita la transparencia de las barras que la tengan (tambien la que dejara un cierre forzado). La barra de Windows nunca es
+/// una ventana en capas por su cuenta.
+pub unsafe fn opaca() {
+    for h in barras() {
+        let ex = GetWindowLongW(h, GWL_EXSTYLE);
+        if ex as u32 & WS_EX_LAYERED != 0 {
+            SetLayeredWindowAttributes(h, 0, 255, 2);
+            SetWindowLongW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as i32));
+        }
+    }
+}
+
 /// Devuelve la barra a su aspecto original (al cerrar Ascua).
 pub unsafe fn restaurar() {
+    opacidad(0);
     if APLICADO.load(Ordering::Relaxed) != NORMAL {
         aplicar(NORMAL);
     }
@@ -108,6 +147,7 @@ pub unsafe fn restaurar() {
 
 /// Lo mismo desde el guardian, que no sabe que modo habia puesto Ascua.
 pub unsafe fn recuperar() {
+    opaca();
     for h in barras() {
         poner(h, 0, 0);
     }

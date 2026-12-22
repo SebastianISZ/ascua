@@ -11,23 +11,71 @@ use crate::win::*;
 use std::ffi::c_void;
 
 pub const ANCHO: i32 = 320;
-/// Alto de cada seccion, en el orden de `alto_panel`.
-const ALTOS: [i32; 6] = [118, 60, 60, 60, 98, 144];
+const SECCIONES: usize = 7;
+/// Lecturas que caben en la grafica: una por segundo, casi un minuto.
+pub const LECTURAS: usize = 57;
 
-/// Alto del panel segun las secciones visibles: [cpu, memoria, gpu, disco, red, procesos].
-pub fn alto_panel(sec: &[bool; 6]) -> i32 {
-    let mut a = 88;
-    let mut alguna = false;
-    for i in 0..6 {
-        if sec[i] {
-            a += ALTOS[i];
-            alguna = true;
+/// Lo que muestra el panel, de lo que depende su alto.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Forma {
+    /// [cpu, memoria, gpu, disco, red, procesos]
+    pub sec: [bool; 6],
+    pub discos: usize,
+    pub graficas: bool,
+    pub bateria: bool,
+}
+
+impl Forma {
+    #[cfg(test)]
+    pub fn de(sec: [bool; 6]) -> Forma {
+        Forma { sec, discos: 1, graficas: false, bateria: false }
+    }
+
+    /// Por orden de dibujo: cpu, memoria, gpu, disco, red, bateria y procesos.
+    fn visible(&self, i: usize) -> bool {
+        match i {
+            0..=4 => self.sec[i],
+            5 => self.bateria,
+            _ => self.sec[5],
         }
     }
-    if alguna {
-        a
-    } else {
-        96
+
+    fn alto_de(&self, i: usize) -> i32 {
+        let g = self.graficas as i32;
+        match i {
+            0 => 118 + 24 * g,
+            3 => 60 + 38 * (self.discos.max(1) as i32 - 1),
+            4 => 98 + 32 * g,
+            1 | 2 => 60 + 16 * g,
+            5 => 60,
+            _ => 144,
+        }
+    }
+
+    pub fn alto(&self) -> i32 {
+        let a: i32 = (0..SECCIONES).filter(|i| self.visible(*i)).map(|i| self.alto_de(i)).sum();
+        if a > 0 { 88 + a } else { 96 }
+    }
+}
+
+/// Ultimas lecturas de procesador, memoria, grafica, descarga y subida.
+#[derive(Default)]
+pub struct Historia([Vec<f32>; 5]);
+
+impl Historia {
+    pub fn anotar(&mut self, m: &Muestra) {
+        let mem = if m.mem_total > 0 { m.mem_usada as f64 / m.mem_total as f64 * 100.0 } else { 0.0 };
+        for (h, v) in self.0.iter_mut().zip([m.cpu_total, mem, m.gpu, m.red_baja, m.red_sube]) {
+            if h.len() >= LECTURAS {
+                h.remove(0);
+            }
+            h.push(if v.is_finite() { v.max(0.0) as f32 } else { 0.0 });
+        }
+    }
+
+    /// Tras una pausa las lecturas viejas no van seguidas de las nuevas: se empieza de cero.
+    pub fn olvidar(&mut self) {
+        self.0.iter_mut().for_each(Vec::clear);
     }
 }
 const RADIO: f64 = 12.0;
@@ -63,11 +111,16 @@ fn AVISO() -> u32 {
 fn CRIT() -> u32 {
     if crate::tema::oscuro() { rgb(248, 113, 113) } else { rgb(185, 28, 28) } // 90 % o mas
 }
+#[derive(Default)]
 pub struct Vista<'a> {
     pub hora: &'a str,
     pub fecha: &'a str,
     pub activo: &'a str,
     pub cpu_nombre: &'a str,
+    /// Con ella se dibujan las graficas.
+    pub historia: Option<&'a Historia>,
+    /// Se esta moviendo: borde naranja.
+    pub moviendo: bool,
 }
 
 pub struct Pintor {
@@ -76,8 +129,8 @@ pub struct Pintor {
     bits: *mut u32,
     pub ancho: i32,
     pub alto: i32,
-    sec: [bool; 6],
-    s: f64,
+    pub forma: Forma,
+    pub s: f64,
     f_hora: HGDIOBJ,
     f_num: HGDIOBJ,
     f_etq: HGDIOBJ,
@@ -86,13 +139,30 @@ pub struct Pintor {
     firma: String,
 }
 
-/// Pixel interior del panel ya premultiplicado: vidrio translucido donde solo hay fondo, opaco donde hay dibujo.
-fn interior(v: u32, fondo: u32, vidrio: u32) -> u32 {
-    if v & 0x00FF_FFFF == fondo {
-        vidrio
-    } else {
-        v | 0xFF00_0000
+/// Pixel interior del panel ya premultiplicado: vidrio translucido donde solo hay fondo y opaco donde hay dibujo. El borde
+/// suavizado de una letra es fondo y tinta a la vez: solo es opaca su parte de tinta. Si no, cada letra lleva un halo del
+/// color del fondo, muy visible en el tema claro. `tinta`: distancia del fondo al color de texto mas suave.
+fn interior(v: u32, fondo: u32, vidrio: u32, pista: u32, tinta: u32) -> u32 {
+    let v = v & 0x00FF_FFFF;
+    if v == fondo {
+        return vidrio;
     }
+    let d = distancia(v, fondo);
+    if d >= tinta || v == pista {
+        return v | 0xFF00_0000;
+    }
+    // A cada canal se le quita la luz que el vidrio deja pasar en la parte que no es tinta.
+    let canal = |i: u32, lleno: u32| {
+        let quita = (lleno - ((vidrio >> i) & 255)) * (tinta - d) / tinta;
+        ((v >> i) & 255).saturating_sub(quita) << i
+    };
+    let alfa = 255 - (255 - (vidrio >> 24)) * (tinta - d) / tinta;
+    (alfa << 24) | canal(16, (fondo >> 16) & 255) | canal(8, (fondo >> 8) & 255) | canal(0, fondo & 255)
+}
+
+/// La mayor diferencia entre los canales de dos colores.
+fn distancia(a: u32, b: u32) -> u32 {
+    [16, 8, 0].map(|i| ((a >> i) & 255).abs_diff((b >> i) & 255)).into_iter().max().unwrap_or(0)
 }
 
 /// Color de fondo con la opacidad del vidrio, premultiplicado.
@@ -110,6 +180,11 @@ fn partir_hora(h: &str) -> (&str, &str) {
 }
 
 #[cfg(test)]
+thread_local! {
+    static CAJAS_PANEL: std::cell::RefCell<Vec<(i32, i32, i32, i32, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
 mod pruebas {
     use super::*;
 
@@ -117,8 +192,8 @@ mod pruebas {
     fn el_interior_es_vidrio_u_opaco() {
         let g = vidrio(0xFFF4E4);
         assert_eq!(g, 0xCDCD_C4B7);
-        assert_eq!(interior(0x00FF_F4E4, 0xFFF4E4, g), g);
-        assert_eq!(interior(0x001D_1814, 0xFFF4E4, g), 0xFF1D_1814);
+        assert_eq!(interior(0x00FF_F4E4, 0xFFF4E4, g, 0xECE0CD, 161), g);
+        assert_eq!(interior(0x001D_1814, 0xFFF4E4, g, 0xECE0CD, 161), 0xFF1D_1814);
     }
 
     fn muestra() -> Muestra {
@@ -129,8 +204,11 @@ mod pruebas {
             hilos: vec![42.0, 18.0, 35.0, 9.0, 61.0, 22.0, 14.0, 30.0, 8.0, 27.0, 12.0, 19.0],
             mem_usada: gb * 98 / 10,
             mem_total: 16 * gb,
-            disco_usado: 214 * gb,
-            disco_total: 476 * gb,
+            discos: vec![
+                crate::datos::Disco { letra: 'C', usado: 214 * gb, total: 476 * gb, temp: 38.0, vida: Some(97) },
+                crate::datos::Disco { letra: 'D', usado: 812 * gb, total: 931 * gb, ..Default::default() },
+            ],
+            bateria: Some(crate::datos::Bateria { pct: 68, enchufada: false, minutos: Some(160) }),
             red_baja: 5.4e6,
             red_sube: 0.7e6,
             gpu: 37.0,
@@ -140,9 +218,63 @@ mod pruebas {
             cpu_w: 28.4,
             cpu_temp: 52.0,
             cpu_rpm: 1180.0,
-            disco_temp: 38.0,
-            disco_vida: Some(97),
             ..Default::default()
+        }
+    }
+
+    const TODO: Forma = Forma { sec: [true; 6], discos: 2, graficas: true, bateria: true };
+
+    /// Un minuto de lecturas con subidas y bajadas.
+    fn historia() -> Historia {
+        let mut h = Historia::default();
+        for i in 0..80 {
+            let o = |k: f64, medio: f64, amplio: f64| (medio + amplio * (i as f64 / k).sin() + amplio * 0.4 * (i as f64 * 1.7).sin()).max(0.0);
+            h.anotar(&Muestra { cpu_total: o(4.0, 30.0, 22.0), mem_usada: o(9.0, 58.0, 5.0) as u64, mem_total: 100, gpu: o(3.0, 40.0, 26.0), red_baja: o(5.0, 5.0e6, 4.0e6), red_sube: o(6.0, 6.0e5, 5.0e5), ..Default::default() });
+        }
+        h
+    }
+
+    #[test]
+    fn el_alto_sigue_a_lo_que_se_ve() {
+        let nada = Forma::de([false; 6]);
+        assert_eq!((nada.alto(), Forma::de([true; 6]).alto()), (96, 88 + 118 + 60 + 60 + 60 + 98 + 144));
+        assert_eq!(Forma { discos: 3, ..Forma::de([true; 6]) }.alto(), Forma::de([true; 6]).alto() + 76);
+        assert_eq!((TODO.alto(), Forma { bateria: true, ..nada }.alto()), (814, 148));
+        assert_eq!(Forma { discos: 0, ..Forma::de([true; 6]) }.alto(), Forma::de([true; 6]).alto());
+    }
+
+    #[test]
+    fn la_historia_guarda_un_minuto_y_nada_raro() {
+        let mut h = historia();
+        assert!(h.0.iter().all(|s| s.len() == LECTURAS));
+        h.anotar(&Muestra { cpu_total: f64::NAN, gpu: -3.0, ..Default::default() });
+        assert_eq!([0, 1, 2].map(|k| h.0[k][LECTURAS - 1]), [0.0; 3]);
+        h.olvidar();
+        assert!(h.0.iter().all(|s| s.is_empty()));
+    }
+
+    /// Con todo a la vista, ningun texto pisa a otro ni se sale.
+    #[test]
+    fn nada_se_pisa_en_el_panel() {
+        for idioma in crate::idioma::ES..=crate::idioma::PT {
+            crate::idioma::elegir(idioma);
+            for graficas in [false, true] {
+                CAJAS_PANEL.take();
+                let mut m = muestra();
+                m.discos[0].usado = 9_876 << 30;
+                m.discos[0].total = 14_902 << 30;
+                let h = historia();
+                let v = Vista { hora: "08:39 p. m.", fecha: "22/12/2026", activo: &t("activo {d} d {h} h").replace("{d}", "128").replace("{h}", "23"), cpu_nombre: "Ryzen 5 5600GT", historia: Some(&h), moviendo: false };
+                Pintor::nuevo(1.0, Forma { graficas, ..TODO }).render(&m, &v);
+                let c = CAJAS_PANEL.take();
+                assert!(c.len() > 20);
+                for (i, a) in c.iter().enumerate() {
+                    assert!(a.0 >= 16 && a.2 <= 304 && a.3 <= TODO.alto(), "se sale: {}", a.4);
+                    for b in &c[i + 1..] {
+                        assert!(a.2 <= b.0 || b.2 <= a.0 || a.3 - 3 <= b.1 || b.3 - 3 <= a.1, "{} pisa a {}", a.4, b.4);
+                    }
+                }
+            }
         }
     }
 
@@ -153,16 +285,16 @@ mod pruebas {
         for idioma in crate::idioma::ES..=crate::idioma::PT {
             crate::idioma::elegir(idioma);
             crate::idioma::VISTOS.take();
-            let v = Vista { hora: "20:39", fecha: "22/12/2026", activo: &t("activo {d} d {h} h").replace("{d}", "0").replace("{h}", "5"), cpu_nombre: "Ryzen 5" };
-            Pintor::nuevo(1.0, [true; 6]).render(&muestra(), &v);
+            let v = Vista { hora: "20:39", fecha: "22/12/2026", activo: &t("activo {d} d {h} h").replace("{d}", "0").replace("{h}", "5"), cpu_nombre: "Ryzen 5", ..Default::default() };
+            Pintor::nuevo(1.0, TODO).render(&muestra(), &v);
             let vistos = crate::idioma::VISTOS.take();
-            for f in ["Memoria", "Descarga", "Subida"] {
-                if !vistos.contains(&t(f).to_uppercase()) {
+            for f in ["Memoria", "Descarga", "Subida", "Batería"] {
+                if !vistos.iter().any(|s| s.starts_with(&t(f).to_uppercase())) {
                     mal.insert(format!("{idioma}: falta {}", t(f)));
                 }
             }
             if idioma != crate::idioma::ES {
-                mal.extend(vistos.iter().filter(|s| ["MEMORIA", "DESCARGA", "SUBIDA", "DISCO C:"].iter().any(|e| s.starts_with(e)) && idioma == crate::idioma::EN).cloned());
+                mal.extend(vistos.iter().filter(|s| ["MEMORIA", "DESCARGA", "SUBIDA", "DISCO", "BATER"].iter().any(|e| s.starts_with(e)) && idioma == crate::idioma::EN).cloned());
             }
         }
         assert!(mal.is_empty(), "{mal:#?}");
@@ -185,11 +317,33 @@ mod pruebas {
         for (tema, nombre) in [(crate::config::TEMA_OSCURO, "oscuro"), (crate::config::TEMA_CLARO, "claro")] {
             crate::tema::elegir(tema);
             crate::tema::refrescar();
-            let mut p = Pintor::nuevo(1.0, [true; 6]);
-            assert!(p.render(&m, &Vista { hora, fecha, activo: &activo, cpu_nombre: "Ryzen 5" }));
+            let h = historia();
+            let mut p = Pintor::nuevo(1.0, TODO);
+            assert!(p.render(&m, &Vista { hora, fecha, activo: &activo, cpu_nombre: "Ryzen 5", historia: Some(&h), moviendo: false }));
             let px = unsafe { std::slice::from_raw_parts(p.bits, (p.ancho * p.alto) as usize) };
             let b: Vec<u8> = [p.ancho as u32, p.alto as u32].iter().chain(px).flat_map(|v| v.to_le_bytes()).collect();
             std::fs::write(format!("{ruta}/panel-{nombre}.bin"), b).unwrap();
+        }
+    }
+
+    /// Un pixel a medias entre fondo y tinta debe verse igual que esa mitad de tinta puesta sobre el vidrio.
+    #[test]
+    fn las_letras_no_llevan_halo() {
+        for (fondo, sec, pista) in [(0xFFF4E4, 0x5E5144, 0xECE0CD), (0x181411, 0xCDBFAC, 0x3A322B)] {
+            let (cristal, tinta) = (vidrio(fondo), distancia(sec, fondo));
+            let de = |v| interior(v, fondo, cristal, pista, tinta);
+            assert_eq!((de(fondo), de(sec), de(pista)), (cristal, 0xFF00_0000 | sec, 0xFF00_0000 | pista));
+            let mitad = [16, 8, 0].map(|i| ((((fondo >> i) & 255) + ((sec >> i) & 255)) / 2) << i).into_iter().sum::<u32>();
+            let v = de(mitad);
+            for i in [24, 16, 8, 0] {
+                let ideal = (((cristal >> i) & 255) + (((0xFF00_0000u32 | sec) >> i) & 255)) / 2;
+                assert!(((v >> i) & 255).abs_diff(ideal) <= 3, "{fondo:06X} {i}: {:X} {ideal:X}", (v >> i) & 255);
+            }
+            // Premultiplicado valido: ningun canal pasa del alfa.
+            for k in 0..=255u32 {
+                let v = de([16, 8, 0].map(|i| ((((fondo >> i) & 255) * (255 - k) + ((sec >> i) & 255) * k) / 255) << i).into_iter().sum());
+                assert!([16, 8, 0].iter().all(|i| (v >> i) & 255 <= v >> 24), "{k}: {v:08X}");
+            }
         }
     }
 
@@ -213,10 +367,10 @@ fn umbral(p: f64) -> u32 {
 }
 
 impl Pintor {
-    pub fn nuevo(escala: f64, sec: [bool; 6]) -> Pintor {
+    pub fn nuevo(escala: f64, forma: Forma) -> Pintor {
         unsafe {
             let ancho = (ANCHO as f64 * escala).round() as i32;
-            let alto = (alto_panel(&sec) as f64 * escala).round() as i32;
+            let alto = (forma.alto() as f64 * escala).round() as i32;
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             let mut info = BITMAPINFO::default();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -242,7 +396,7 @@ impl Pintor {
                 bits: bits as *mut u32,
                 ancho,
                 alto,
-                sec,
+                forma,
                 s: escala,
                 f_hora: fuente(36.0, 600),
                 f_num: fuente(28.0, 600),
@@ -278,6 +432,13 @@ impl Pintor {
         SetTextColor(self.dc, c);
         SetTextAlign(self.dc, if derecha { TA_RIGHT } else { TA_LEFT });
         let v = w(crate::idioma::t(t));
+        #[cfg(test)]
+        CAJAS_PANEL.with(|c| {
+            let (an, mut tam) = (self.ancho_de(t, f), SIZE { cx: 0, cy: 0 });
+            GetTextExtentPoint32W(self.dc, v.as_ptr(), 1, &mut tam);
+            let x0 = if derecha { x - an } else { x };
+            c.borrow_mut().push((x0, y, x0 + an, y + (tam.cy as f64 / self.s) as i32, t.to_string()));
+        });
         TextOutW(self.dc, self.sc(x), self.sc(y), v.as_ptr(), (v.len() - 1) as i32);
     }
 
@@ -308,21 +469,47 @@ impl Pintor {
         }
     }
 
+    /// Grafica de 288 x 22: una columna por lectura, la ultima pegada a la derecha. `tope`: el valor que llena el alto.
+    unsafe fn grafica(&self, y: i32, h: &[f32], tope: f64, avisa: bool) {
+        self.rect(16, y, 288, 22, PISTA());
+        for (i, v) in h.iter().rev().take(LECTURAS).enumerate() {
+            let p = (*v as f64 / tope.max(1.0) * 100.0).clamp(0.0, 100.0);
+            let alto = ((22.0 * p / 100.0).round() as i32).max(1);
+            self.rect(300 - i as i32 * 5, y + 22 - alto, 4, alto, if avisa { umbral(p) } else { OK() });
+        }
+    }
+
     unsafe fn separador(&self, y: i32) {
         self.rect(16, y, 288, 1, PISTA());
     }
 
-    unsafe fn bloque(&self, y: i32, etiqueta: &str, valor: &str, pct: f64) {
+    unsafe fn titulo(&self, y: i32, etiqueta: &str, valor: &str) {
         self.texto(16, y, &t(etiqueta).to_uppercase(), self.f_etq, SEC(), false);
         self.texto(304, y - 2, valor, self.f_valor, TEXTO(), true);
+    }
+
+    unsafe fn bloque(&self, y: i32, etiqueta: &str, valor: &str, pct: f64) {
+        self.titulo(y, etiqueta, valor);
         self.barra(16, y + 22, 288, 6, pct);
+    }
+
+    /// Bloque con la grafica del ultimo minuto o, sin ella, con su barra. `k`: que serie de la historia.
+    unsafe fn medidor(&self, y: i32, etiqueta: &str, valor: &str, pct: f64, h: Option<&Historia>, k: usize) {
+        match h {
+            Some(h) => {
+                self.titulo(y, etiqueta, valor);
+                // La red no tiene maximo: la grafica se ajusta a lo mas alto que muestra, desde 1 MB/s.
+                let tope = if k < 3 { 100.0 } else { h.0[k].iter().fold(1_048_576.0, |a, v| f64::max(a, *v as f64)) };
+                self.grafica(y + 22, &h.0[k], tope, k < 3);
+            }
+            None => self.bloque(y, etiqueta, valor, pct),
+        }
     }
 
     /// Dibuja el panel. Devuelve false si nada visible cambio (se omite el redibujado y la presentacion).
     pub fn render(&mut self, m: &Muestra, v: &Vista) -> bool {
         let gb = 1024.0 * 1024.0 * 1024.0;
         let mem_pct = if m.mem_total > 0 { m.mem_usada as f64 / m.mem_total as f64 * 100.0 } else { 0.0 };
-        let disco_pct = if m.disco_total > 0 { m.disco_usado as f64 / m.disco_total as f64 * 100.0 } else { 0.0 };
         let cpu_txt = cifra(format!("{:.0} %", m.cpu_total.clamp(0.0, 100.0)));
         let mem_txt = cifra(format!("{:.1} / {:.1} GB", m.mem_usada as f64 / gb, m.mem_total as f64 / gb));
         let gpu_txt = cifra(format!("{:.0} %", m.gpu));
@@ -342,12 +529,30 @@ impl Pintor {
             partes.push(format!("{:.0} RPM", m.cpu_rpm));
         }
         let cpu_extra = partes.join("   ");
-        let disco_etq = match (m.disco_temp > 0.0, m.disco_vida) {
-            (true, Some(v)) => format!("{}  {:.0} °C  {} {v}%", t("Disco C:"), m.disco_temp, t("vida")),
-            (true, None) => format!("{}  {:.0} °C", t("Disco C:"), m.disco_temp),
-            _ => t("Disco C:").to_string(),
-        };
-        let disco_txt = format!("{:.0} / {:.0} GB", m.disco_usado as f64 / gb, m.disco_total as f64 / gb);
+        let discos: Vec<(String, String, f64)> = m
+            .discos
+            .iter()
+            .take(self.forma.discos)
+            .map(|d| {
+                let mut e = format!("{} {}:", t("Disco"), d.letra);
+                if d.temp > 0.0 {
+                    e += &format!("  {:.0} °C", d.temp);
+                }
+                if let Some(v) = d.vida.filter(|_| d.temp > 0.0) {
+                    e += &format!("  {} {v}%", t("vida"));
+                }
+                (e, format!("{:.0} / {:.0} GB", d.usado as f64 / gb, d.total as f64 / gb), d.lleno())
+            })
+            .collect();
+        let bateria = m.bateria.filter(|_| self.forma.bateria).map(|b| {
+            let resto = match b.minutos {
+                _ if b.enchufada => format!("   {}", t("enchufada")),
+                Some(n) => format!("   {} h {} min", n / 60, n % 60),
+                None => String::new(),
+            };
+            (t("Batería").to_string() + &resto, cifra(format!("{} %", b.pct)), b.pct)
+        });
+        let historia = v.historia.filter(|_| self.forma.graficas);
         let maxred = 12_500_000.0; // 100 Mbit/s como fondo de escala, igual que la skin
         let baja_txt = cifra(format!("{:.1} MB/s", m.red_baja / 1048576.0));
         let sube_txt = cifra(format!("{:.1} MB/s", m.red_sube / 1048576.0));
@@ -355,7 +560,7 @@ impl Pintor {
         let sube_pct = (m.red_sube / maxred * 100.0).clamp(0.0, 100.0);
 
         let mut firma = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|",
+            "{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|",
             v.hora,
             v.fecha,
             v.activo,
@@ -363,25 +568,28 @@ impl Pintor {
             cpu_txt,
             mem_txt,
             gpu_txt,
-            disco_txt,
+            discos,
             baja_txt,
             sube_txt,
             mem_pct.round(),
             m.gpu.round(),
-            disco_pct.round(),
+            bateria,
             baja_pct.round(),
             sube_pct.round(),
             m.hilos.len(),
             m.procesos.len(),
             cpu_extra,
             gpu_etq,
-            disco_etq
+            v.moviendo
         );
         for h in &m.hilos {
             firma.push_str(&format!("{:.0},", h));
         }
         for (n, p) in &m.procesos {
             firma.push_str(&format!("{n}:{p:.1},"));
+        }
+        if let Some(h) = historia {
+            firma.push_str(&format!("{:.0?}", h.0));
         }
         firma.insert_str(0, if crate::tema::oscuro() { "o|" } else { "c|" });
         if firma == self.firma {
@@ -390,7 +598,7 @@ impl Pintor {
         self.firma = firma;
 
         unsafe {
-            self.rect(0, 0, ANCHO, alto_panel(&self.sec), BG());
+            self.rect(0, 0, ANCHO, self.forma.alto(), BG());
             // Cabecera
             let (cifras, sufijo) = partir_hora(v.hora);
             self.texto(16, 14, cifras, self.f_hora, TEXTO(), false);
@@ -401,12 +609,12 @@ impl Pintor {
             self.texto(16, 64, v.fecha, self.f_cuerpo, SEC(), false);
             self.texto(304, 64, v.activo, self.f_cuerpo, SEC(), true);
             let mut y = 88; // linea separadora previa a la seccion en curso
-            let ultima = (0..6).rev().find(|i| self.sec[*i]);
+            let ultima = (0..SECCIONES).rev().find(|i| self.forma.visible(*i));
             if ultima.is_some() {
                 self.separador(y);
             }
-            for i in 0..6 {
-                if !self.sec[i] {
+            for i in 0..SECCIONES {
+                if !self.forma.visible(i) {
                     continue;
                 }
                 match i {
@@ -420,16 +628,31 @@ impl Pintor {
                         for (k, p) in m.hilos.iter().take(n as usize).enumerate() {
                             self.hilo(16 + (k as f64 * paso).round() as i32, y + 54, ancho, *p);
                         }
+                        if let Some(h) = historia {
+                            self.grafica(y + 90, &h.0[0], 100.0, true);
+                        }
                         if !cpu_extra.is_empty() {
-                            self.texto(16, y + 82, &cpu_extra, self.f_cuerpo, SEC(), false);
+                            self.texto(16, y + if historia.is_some() { 116 } else { 82 }, &cpu_extra, self.f_cuerpo, SEC(), false);
                         }
                     }
-                    1 => self.bloque(y + 16, "Memoria", &mem_txt, mem_pct),
-                    2 => self.bloque(y + 16, &gpu_etq, &gpu_txt, m.gpu),
-                    3 => self.bloque(y + 16, &disco_etq, &disco_txt, disco_pct),
+                    1 => self.medidor(y + 16, "Memoria", &mem_txt, mem_pct, historia, 1),
+                    2 => self.medidor(y + 16, &gpu_etq, &gpu_txt, m.gpu, historia, 2),
+                    3 => {
+                        for (k, (e, v, p)) in discos.iter().enumerate() {
+                            self.bloque(y + 16 + 38 * k as i32, e, v, *p);
+                        }
+                    }
                     4 => {
-                        self.bloque(y + 16, "Descarga", &baja_txt, baja_pct);
-                        self.bloque(y + 54, "Subida", &sube_txt, sube_pct);
+                        self.medidor(y + 16, "Descarga", &baja_txt, baja_pct, historia, 3);
+                        self.medidor(y + if historia.is_some() { 70 } else { 54 }, "Subida", &sube_txt, sube_pct, historia, 4);
+                    }
+                    5 => {
+                        if let Some((e, v, p)) = &bateria {
+                            self.titulo(y + 16, e, v);
+                            self.rect(16, y + 38, 288, 6, PISTA());
+                            // Al reves que lo demas: lo que preocupa es que quede poca.
+                            self.rect(16, y + 38, (288 * *p as i32 / 100).max(2), 6, if *p <= 10 { CRIT() } else if *p <= 20 { AVISO() } else { OK() });
+                        }
                     }
                     _ => {
                         self.texto(16, y + 16, "PROCESOS POR CPU", self.f_etq, SEC(), false);
@@ -441,33 +664,36 @@ impl Pintor {
                         }
                     }
                 }
-                y += ALTOS[i];
+                y += self.forma.alto_de(i);
                 if Some(i) != ultima {
                     self.separador(y);
                 }
             }
-            self.finalizar();
+            self.finalizar(v.moviendo);
         }
         true
     }
 
     /// Convierte lo dibujado en pixeles premultiplicados con alfa por pixel.
-    unsafe fn finalizar(&mut self) {
+    unsafe fn finalizar(&mut self, moviendo: bool) {
         let w = self.ancho as usize;
         let h = self.alto as usize;
         let px = std::slice::from_raw_parts_mut(self.bits, w * h);
         let r = RADIO * self.s;
         let (fw, fh) = (w as f64, h as f64);
-        let margen = r.ceil() as usize + 2;
+        let margen = r.ceil() as usize + 4;
+        let grueso = if moviendo { 3.0 * self.s } else { 1.0 };
+        let naranja = [16, 8, 0].map(|d| ((crate::tema::NARANJA >> d) & 255) as f64);
         // Fuera del bucle: con tinte, el color de fondo se calcula en HSL y aqui hay unos 200.000 pixeles.
         let (fondo, oscuro) = (BG_RGB(), crate::tema::oscuro());
         // Solo el borde necesita la cuenta por pixel; el interior (casi todo) son dos casos.
-        let cristal = vidrio(fondo);
+        let (cristal, pista) = (vidrio(fondo), crate::tema::PISTA());
+        let tinta = distancia(crate::tema::SEC(), fondo).max(1);
         for y in 0..h {
             let centro = y >= margen && y < h - margen;
             if centro {
                 for p in &mut px[y * w + margen..(y + 1) * w - margen] {
-                    *p = interior(*p, fondo, cristal);
+                    *p = interior(*p, fondo, cristal, pista, tinta);
                 }
             }
             for x in 0..w {
@@ -484,9 +710,13 @@ impl Pintor {
                     let qy = ((y as f64 + 0.5) - fh / 2.0).abs() - (fh / 2.0 - r);
                     let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
                     let cobertura = (0.5 - d).clamp(0.0, 1.0);
-                    let borde = cobertura * (1.0 - (0.5 - (d + 1.0)).clamp(0.0, 1.0));
-                    let t = 0.16 * borde;
-                    if oscuro {
+                    let borde = cobertura * (1.0 - (0.5 - (d + grueso)).clamp(0.0, 1.0));
+                    let t = if moviendo { borde } else { 0.16 * borde };
+                    if moviendo {
+                        for (c, n) in [&mut rr, &mut gg, &mut bb].into_iter().zip(naranja) {
+                            *c += (n - *c) * t;
+                        }
+                    } else if oscuro {
                         rr += (255.0 - rr) * t;
                         gg += (255.0 - gg) * t;
                         bb += (255.0 - bb) * t;

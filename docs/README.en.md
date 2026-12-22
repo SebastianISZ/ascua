@@ -24,16 +24,19 @@ Ascua is a free Windows app that brings together what usually takes three progra
 
 ## What is it for?
 
-- **Taskbar.** Eight styles: normal, transparent, glass, solid, islands, pills, floating and tabs. It can also hide while you are not using it.
-- **Dashboard.** A desktop panel with the time, processor, memory, graphics, disk, network and the heaviest programs.
+- **Taskbar.** Eight styles: normal, transparent, glass, solid, islands, pills, floating and tabs. The ones that cut it out have a fine border. It has three transparency levels and can hide while you are not using it.
+- **Dashboard.** A desktop panel with the time, processor, memory, graphics, every disk, network, battery and the heaviest programs. Put it anywhere, in three sizes, and it can graph the last minute.
 - **Sound.** A mixer next to the clock with the volume of each app. The mouse wheel changes it and a middle click mutes.
 - **Appearance.** Light, dark or the Windows theme, and a color tint of your choice.
+- **Profiles.** Save up to three ways of having Ascua, such as Work and Gaming, and switch with one click.
+- **Alerts and shortcuts.** A notification if the computer gets hot or a disk fills up, and keyboard shortcuts. They are off by default.
 - **Saving.** It pauses by itself when something covers it or a game runs in full screen.
 
 ## The windows
 
 <table>
 <tr><td width="50%" align="center"><img src="imagenes/en/piezas.webp" alt="Panel, mixer and fox menu" width="100%"><br><sub>Panel, mixer and fox menu</sub></td><td width="50%" align="center"><img src="imagenes/en/temas.webp" alt="Light and dark theme" width="100%"><br><sub>Light and dark theme</sub></td></tr>
+<tr><td align="center"><img src="imagenes/en/perfiles.webp" alt="Profiles" width="100%"><br><sub>Profiles</sub></td><td align="center"><img src="imagenes/en/avisos.webp" alt="Alerts and shortcuts" width="100%"><br><sub>Alerts and shortcuts</sub></td></tr>
 <tr><td align="center"><img src="imagenes/en/general.webp" alt="Language, startup and privacy" width="100%"><br><sub>Language, startup and privacy</sub></td><td align="center"><img src="imagenes/en/instalador.webp" alt="The installer" width="100%"><br><sub>The installer</sub></td></tr>
 </table>
 
@@ -65,7 +68,7 @@ The same file updates Ascua and keeps your settings. To remove it: Settings, App
 ## Requirements
 
 - 64-bit Windows 11. It also installs on Windows 10 (version 2004 or later), but it has not been tested there.
-- It has been tested on a single computer, with an AMD processor.
+- It has been tested on a single desktop computer, with an AMD processor and one monitor. Battery and second monitor support are in place, but untested.
 - Temperature and fan readings from the motherboard are only offered on ASUS boards with the NCT6798D chip. You turn them on in **Performance** and Windows asks for permission.
 
 ## Privacy and security

@@ -1,9 +1,10 @@
 //! Ventanas de interfaz de Ascua: el desplegable de la bandeja y la ventana de gestion.
 //! El desplegable resume lo principal; la ventana tiene una pagina por tema:
-//! Mirador, Barra de tareas, Sonido, Apariencia, Rendimiento y General.
+//! Mirador, Barra de tareas, Sonido, Apariencia, Perfiles, Rendimiento, Avisos y atajos, y General.
 //! Todo existe en claro y en oscuro.
 //! Ambas son ventanas en capas dibujadas por `Lienzo`; los clics se resuelven con una lista de zonas.
 
+use crate::accesible::Tipo;
 use crate::config::*;
 use crate::idioma::t;
 use crate::lienzo::*;
@@ -20,10 +21,18 @@ const CW: f64 = 648.0;
 const P_BARRA: u8 = 1;
 const P_SONIDO: u8 = 2;
 const P_APARIENCIA: u8 = 3;
-pub const P_RENDIMIENTO: u8 = 4;
-pub const P_GENERAL: u8 = 5;
+const P_PERFILES: u8 = 4;
+pub const P_RENDIMIENTO: u8 = 5;
+pub const P_AVISOS: u8 = 6;
+pub const P_GENERAL: u8 = 7;
+/// Las primeras van bajo PERSONALIZAR; el resto, bajo SISTEMA.
+const PERSONALES: usize = 5;
 /// Paginas en el orden de la barra lateral: nombre e icono.
-const PAGINAS: [(&str, u8); 6] = [("Mirador", 0), ("Barra de tareas", 1), ("Sonido", 2), ("Apariencia", 15), ("Rendimiento", 3), ("General", 4)];
+const PAGINAS: [(&str, u8); 8] = [("Mirador", 0), ("Barra de tareas", 1), ("Sonido", 2), ("Apariencia", 15), ("Perfiles", 19), ("Rendimiento", 3), ("Avisos y atajos", 20), ("General", 4)];
+/// Nombres de los perfiles, en el orden de `Config::perfiles`.
+pub const NOMBRES_PERFIL: [&str; PERFILES] = ["Trabajo", "Juego", "Descanso"];
+/// Letras de los atajos (con Ctrl + Alt + Mayus), en el orden de los bits de `Contexto::ocupados`.
+pub const LETRAS: [char; 3] = ['M', 'V', 'P'];
 
 /// Lo que la ventana de gestion muestra y no esta en la configuracion.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -35,6 +44,14 @@ pub struct Contexto {
     pub placa: bool,
     pub sensores: bool,
     pub arranque: crate::arranque::Arranque,
+    /// El equipo tiene bateria.
+    pub bateria: bool,
+    /// Se esta moviendo el Mirador.
+    pub moviendo: bool,
+    /// Perfil que se va a reemplazar si se pulsa otra vez.
+    pub confirmar: Option<u8>,
+    /// Atajos que otro programa ya tenia: un bit por letra.
+    pub ocupados: u8,
 }
 
 /// Consumo propio de Ascua, ya formateado para mostrar.
@@ -56,7 +73,22 @@ pub enum Accion {
     Tema(u8),
     Tono(u8),
     Barra(u8),
+    Traslucida(u8),
     Ocultar,
+    Graficas,
+    Bateria,
+    Esquina(u8),
+    Tamano(u8),
+    Mover,
+    UsarPerfil(u8),
+    GuardarPerfil(u8),
+    AvisoTemp,
+    TempMax(u8),
+    AvisoDisco,
+    DiscoMax(u8),
+    ProbarAviso,
+    Atajos,
+    Novedades,
     Pagina(u8),
     Mezclador,
     AbrirMezclador,
@@ -238,7 +270,7 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
     for i in 0..crate::barra::ESTILOS {
         let (x, y) = (28.0 + (i % 4) as f64 * 78.0, 284.0 + (i / 4) as f64 * 46.0);
         eleccion(l, &mut z, hover, (x, y, 70.0, 40.0, 10.0), cfg.barra == i, Accion::Barra(i));
-        miniatura(l, (x + 5.0, y + 5.0, 60.0, 30.0, 6.0), i, ctx.abajo);
+        miniatura(l, (x + 5.0, y + 5.0, 60.0, 30.0, 6.0), i, 0, ctx.abajo);
     }
 
     let a = Accion::AbrirMezclador;
@@ -287,25 +319,22 @@ fn nav(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, y: f64, ico: u8
     z.push(Zona { x, y, w, h, a });
 }
 
-/// Baldosa de modulo: icono en cuadro tintado, nombre, descripcion corta e interruptor. Toda la baldosa es zona de clic.
-fn baldosa(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, x: f64, y: f64, w: f64, h: f64, ico: u8, nombre: &str, desc: &str, on: bool, idx: usize) {
-    let a = Accion::Alt(idx);
-    l.rrect(x, y, w, h, 16.0, TARJ(), l.capa());
+/// Teja de una parte del Mirador: icono, nombre e interruptor. Toda la teja es zona de clic.
+fn teja(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (f64, f64, f64), ico: u8, nombre: &str, on: bool, a: Accion) {
+    let h = 56.0;
+    l.rrect(x, y, w, h, 14.0, TARJ(), l.capa());
     if on {
-        l.rrect_deg(x, y, w, h, 16.0, NARANJA, AMBAR, 0.09);
-        l.borde(x, y, w, h, 16.0, NARANJA, 0.40);
-    } else {
-        l.borde(x, y, w, h, 16.0, BORDE(), 1.0);
+        l.rrect_deg(x, y, w, h, 14.0, NARANJA, AMBAR, 0.09);
     }
+    l.borde(x, y, w, h, 14.0, if on { NARANJA } else { BORDE() }, if on { 0.40 } else { 1.0 });
     if hover == Some(a) {
-        l.rrect(x, y, w, h, 16.0, CARBON(), 0.05);
+        l.rrect(x, y, w, h, 14.0, CARBON(), 0.05);
     }
-    anillo(l, hover == Some(a), x, y, w, h, 16.0);
-    l.rrect(x + 16.0, y + 16.0, 36.0, 36.0, 10.0, if on { NARANJA } else { PISTA() }, if on { 0.16 } else { 1.0 });
-    l.icono(ico, x + 24.0, y + 24.0, if on { NARANJA_TXT() } else { TENUE() });
-    interruptor(l, x + w - 56.0, y + 23.0, on);
-    l.texto(x + 16.0, y + 66.0, nombre, F_SEMI14, if on { TEXTO() } else { SEC() }, false);
-    l.texto(x + 16.0, y + 86.0, desc, F_REG12, if on { SEC() } else { TENUE() }, false);
+    anillo(l, hover == Some(a), x, y, w, h, 14.0);
+    l.rrect(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, if on { NARANJA } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.icono(ico, x + 18.0, y + 18.0, if on { NARANJA_TXT() } else { TENUE() });
+    interruptor(l, x + w - 52.0, y + 17.0, on);
+    l.texto(x + 56.0, y + 19.0, nombre, F_SEMI13, if on { TEXTO() } else { SEC() }, false);
     z.push(Zona { x, y, w, h, a });
 }
 
@@ -371,8 +400,11 @@ fn accion_boton(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, x: f64
     z.push(Zona { x, y, w, h: 40.0, a });
 }
 
+const NOMBRES_TRASLUCIDA: [&str; 4] = ["Ninguna", "Suave", "Media", "Alta"];
+
 /// Pantalla en miniatura con la barra de tareas en el estilo `modo`, del lado y con el color que tiene de verdad.
-fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u8, abajo: bool) {
+fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u8, traslucida: u8, abajo: bool) {
+    let op = crate::barra::OPACIDAD[traslucida as usize % 4] as f64 / 255.0;
     l.rrect(x, y, w, h, r, FONDO(), 1.0);
     l.rrect_deg(x, y, w, h, r, rgb(89, 41, 26), rgb(158, 92, 31), if oscuro() { 0.55 } else { 0.45 });
     let g = w > 300.0;
@@ -383,9 +415,9 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
     let base = if osc { rgb(32, 30, 28) } else { rgb(243, 240, 236) };
     let (cr, cg, cb) = color_barra();
     match modo {
-        crate::barra::NORMAL => l.tapa(x, by, w, bh, r, base, 1.0, abajo),
-        crate::barra::VIDRIO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), 0.55, abajo),
-        crate::barra::SOLIDO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), 1.0, abajo),
+        crate::barra::NORMAL => l.tapa(x, by, w, bh, r, base, op, abajo),
+        crate::barra::VIDRIO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), 0.55 * op, abajo),
+        crate::barra::SOLIDO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), op, abajo),
         _ => {}
     }
     let ancho_ap = (n - 1) as f64 * paso + t;
@@ -401,9 +433,12 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
         let una = [(x + m, w - 2.0 * m)];
         for &(bx, bw) in if modo == FLOTANTE { &una[..] } else { &tres[..] } {
             match modo {
-                PESTANAS => l.tapa(bx, if abajo { by + aire } else { by }, bw, bh - aire, r0, base, 1.0, !abajo),
-                PILDORAS => l.rrect(bx, by + aire, bw, alto, alto / 2.0, base, 1.0),
-                _ => l.rrect(bx, by + aire, bw, alto, r0, base, 1.0),
+                PESTANAS => l.tapa(bx, if abajo { by + aire } else { by }, bw, bh - aire, r0, base, op, !abajo),
+                PILDORAS => l.rrect(bx, by + aire, bw, alto, alto / 2.0, base, op),
+                _ => l.rrect(bx, by + aire, bw, alto, r0, base, op),
+            }
+            if g && modo != PESTANAS {
+                l.borde(bx, by + aire, bw, alto, if modo == PILDORAS { alto / 2.0 } else { r0 }, if osc { rgb(255, 255, 255) } else { CARBON_FIJO }, 0.18);
             }
         }
     }
@@ -446,9 +481,9 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
     l.rrect(240.0, 41.0, 1.0, GES_ALTO as f64 - 41.0, 0.0, BORDE(), 1.0);
     // navegacion
     l.texto(24.0, 56.0, "PERSONALIZAR", F_REG11, SEC(), false);
-    l.texto(24.0, 254.0, "SISTEMA", F_REG11, SEC(), false);
+    l.texto(24.0, 294.0, "SISTEMA", F_REG11, SEC(), false);
     for (i, (nombre, ico)) in PAGINAS.iter().enumerate() {
-        let y = if i < 4 { 78.0 + i as f64 * 40.0 } else { 276.0 + (i - 4) as f64 * 40.0 };
+        let y = if i < PERSONALES { 78.0 + i as f64 * 40.0 } else { 316.0 + (i - PERSONALES) as f64 * 40.0 };
         nav(l, &mut z, hover, y, *ico, nombre, ctx.pagina == i as u8, Accion::Pagina(i as u8));
     }
     // tarjeta En vivo: carcasa y rotulos fijos (las cifras se pintan aparte)
@@ -464,8 +499,10 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
         P_SONIDO => pagina_sonido(l, &mut z, cfg, hover),
         P_APARIENCIA => pagina_apariencia(l, &mut z, cfg, hover),
         P_RENDIMIENTO => pagina_rendimiento(l, &mut z, cfg, ctx, hover),
+        P_PERFILES => pagina_perfiles(l, &mut z, cfg, ctx, hover),
+        P_AVISOS => pagina_avisos(l, &mut z, cfg, ctx, hover),
         P_GENERAL => pagina_general(l, &mut z, cfg, ctx, hover),
-        _ => pagina_mirador(l, &mut z, cfg, hover),
+        _ => pagina_mirador(l, &mut z, cfg, ctx, hover),
     }
     // Al final: Tab recorre primero la navegacion y los controles, y termina en los botones de la ventana.
     z.push(Zona { x: 884.0, y: 4.0, w: 32.0, h: 32.0, a: Accion::Minimizar });
@@ -473,15 +510,15 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
     z
 }
 
-fn pagina_mirador(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option<Accion>) {
+fn pagina_mirador(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     let y = 60.0;
-    l.rrect_deg(CX, y, CW, 150.0, 20.0, NARANJA, rgb(228, 92, 16), 1.0);
-    l.borde(CX, y, CW, 150.0, 20.0, CARBON_FIJO, 0.12);
-    l.marca(CX + CW - 124.0, y + 27.0, 96.0);
-    l.texto(CX + 28.0, y + 22.0, "Mirador", F_SEMI26, CARBON_FIJO, false);
-    l.texto(CX + 28.0, y + 60.0, "Panel de monitoreo del escritorio", F_REG14, CARBON_FIJO, false);
+    l.rrect_deg(CX, y, CW, 100.0, 20.0, NARANJA, rgb(228, 92, 16), 1.0);
+    l.borde(CX, y, CW, 100.0, 20.0, CARBON_FIJO, 0.12);
+    l.marca(CX + CW - 104.0, y + 12.0, 76.0);
+    l.texto(CX + 28.0, y + 12.0, "Mirador", F_SEMI26, CARBON_FIJO, false);
+    l.texto(CX + 28.0, y + 51.0, "Panel de monitoreo del escritorio", F_REG14, CARBON_FIJO, false);
     let (on, a) = (cfg.v[MIRADOR], Accion::Alt(MIRADOR));
-    let (px, py) = (CX + 28.0, y + 96.0);
+    let (px, py) = (CX + CW - 268.0, y + 32.0);
     l.rrect(px, py, 130.0, 36.0, 18.0, CARBON_FIJO, 1.0);
     if hover == Some(a) {
         l.rrect(px, py, 130.0, 36.0, 18.0, BLANCO, 0.10);
@@ -492,44 +529,229 @@ fn pagina_mirador(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option
     interruptor(l, px + 7.0, py + 7.0, on);
     l.texto(px + 57.0, py + 9.0, if on { "Visible" } else { "Oculto" }, F_SEMI13, rgb(255, 244, 228), false);
     z.push(Zona { x: px, y: py, w: 130.0, h: 36.0, a });
-    let n = cfg.secciones().iter().filter(|s| **s).count();
-    l.texto(px + 146.0, py + 10.0, &t("{n} de 6 secciones").replace("{n}", &n.to_string()), F_REG12, CARBON_FIJO, false);
 
-    rotulo(l, 232.0, "SECCIONES VISIBLES");
-    let items: [(usize, u8, &str, &str); 6] = [
-        (CPU, 5, "CPU y hilos", "Uso total y por hilo"),
-        (MEM, 6, "Memoria", "Usada y total"),
-        (GPU, 7, "GPU", "Motor más cargado"),
-        (DISCO, 8, "Disco", "Espacio de C:"),
-        (RED, 9, "Red", "Descarga y subida"),
-        (PROC, 10, "Procesos", "Los 5 que más usan"),
-    ];
-    for (i, (idx, ic, n, d)) in items.iter().enumerate() {
+    rotulo(l, 176.0, "SECCIONES VISIBLES");
+    l.texto(CX + CW, 175.0, &cuantas(&cfg.secciones()), F_REG12, SEC(), true);
+    for (i, (idx, ic, n)) in SECCIONES.iter().enumerate() {
         let (col, fila) = ((i % 3) as f64, (i / 3) as f64);
-        baldosa(l, z, hover, CX + col * 220.0, 254.0 + fila * 124.0, 208.0, 112.0, *ic, n, d, cfg.v[*idx], *idx);
+        teja(l, z, hover, (CX + col * 220.0, 198.0 + fila * 66.0, 208.0), *ic, n, cfg.v[*idx], Accion::Alt(*idx));
     }
-    l.texto(CX, 508.0, "El panel se detiene solo cuando no se ve. Se ajusta en Rendimiento.", F_REG12, TENUE(), false);
+    // Sin bateria en el equipo no se habla de ella.
+    teja(l, z, hover, (CX, 330.0, if ctx.bateria { 318.0 } else { CW }), 21, "Gráfica del último minuto", cfg.graficas, Accion::Graficas);
+    if ctx.bateria {
+        teja(l, z, hover, (CX + 330.0, 330.0, 318.0), 22, "Batería", cfg.bateria, Accion::Bateria);
+    }
+
+    rotulo(l, 402.0, "POSICIÓN Y TAMAÑO");
+    for i in 0..LIBRE {
+        let x = CX + i as f64 * 82.0;
+        eleccion(l, z, hover, (x, 422.0, 72.0, 56.0, 10.0), cfg.esquina == i, Accion::Esquina(i));
+        l.rrect(x + 12.0, 434.0, 48.0, 32.0, 4.0, PISTA(), 1.0);
+        l.borde(x + 12.0, 434.0, 48.0, 32.0, 4.0, TRAZO(), 1.0);
+        l.rrect(x + if i % 2 == 0 { 15.0 } else { 48.0 }, if i < 2 { 437.0 } else { 451.0 }, 9.0, 12.0, 2.0, NARANJA, 1.0);
+    }
+    for (i, n) in NOMBRES_TAMANO.iter().enumerate() {
+        let (x, sel) = (CX + 330.0 + i as f64 * 110.0, cfg.tamano == i as u8);
+        eleccion(l, z, hover, (x, 422.0, 98.0, 56.0, 10.0), sel, Accion::Tamano(i as u8));
+        l.texto_centrado(x + 49.0, 441.0, n, if sel { F_SEMI13 } else { F_REG12 }, if sel { TEXTO() } else { SEC() });
+    }
+    accion_boton(l, z, hover, CX, 490.0, 318.0, if ctx.moviendo { "Cancelar" } else { "Mover con el ratón" }, ctx.moviendo, Accion::Mover);
+    l.texto(CX + 330.0, 501.0, if ctx.moviendo { "Arrastra el panel de borde naranja y suéltalo." } else { "Arrástralo donde quieras, también a otra pantalla." }, F_REG12, SEC(), false);
+    l.texto(CX, 548.0, "El panel se detiene solo cuando no se ve. Se ajusta en Rendimiento.", F_REG12, TENUE(), false);
+}
+
+/// Partes del panel: indice en la configuracion, icono y nombre.
+const SECCIONES: [(usize, u8, &str); 6] = [(CPU, 5, "CPU y hilos"), (MEM, 6, "Memoria"), (GPU, 7, "GPU"), (DISCO, 8, "Discos"), (RED, 9, "Red"), (PROC, 10, "Procesos")];
+const NOMBRES_ESQUINA: [&str; 4] = ["Arriba a la izquierda", "Arriba a la derecha", "Abajo a la izquierda", "Abajo a la derecha"];
+const NOMBRES_TAMANO: [&str; TAMANOS.len()] = ["Pequeño", "Normal", "Grande"];
+
+fn cuantas(sec: &[bool; 6]) -> String {
+    t("{n} de 6 secciones").replace("{n}", &sec.iter().filter(|s| **s).count().to_string())
+}
+
+fn pagina_perfiles(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
+    cabecera(l, "Perfiles", "Guarda cómo tienes Ascua y vuelve a dejarla así con un clic");
+    for (i, nombre) in NOMBRES_PERFIL.iter().enumerate() {
+        let (x, k) = (CX + i as f64 * 220.0, i as u8);
+        let p = cfg.perfiles[i];
+        let en_uso = p == Some(cfg.perfil());
+        l.rrect(x, 132.0, 208.0, 292.0, 16.0, TARJ(), l.capa());
+        if en_uso {
+            l.rrect_deg(x, 132.0, 208.0, 292.0, 16.0, NARANJA, AMBAR, 0.09);
+        }
+        l.borde(x, 132.0, 208.0, 292.0, 16.0, if en_uso { NARANJA } else { BORDE() }, if en_uso { 0.40 } else { 1.0 });
+        l.texto(x + 16.0, 145.0, nombre, F_SEMI16, TEXTO(), false);
+        let marco = (x + 16.0, 178.0, 176.0, 88.0, 10.0);
+        let Some(p) = p else {
+            l.rrect(marco.0, marco.1, marco.2, marco.3, marco.4, PISTA(), 1.0);
+            l.borde(marco.0, marco.1, marco.2, marco.3, marco.4, BORDE(), 1.0);
+            l.texto_centrado(x + 104.0, 213.0, "Vacío", F_SEMI13, SEC());
+            l.texto(x + 16.0, 279.0, "Pon Ascua a tu gusto", F_REG12, SEC(), false);
+            l.texto(x + 16.0, 297.0, "y guárdala aquí.", F_REG12, SEC(), false);
+            accion_boton(l, z, hover, x + 16.0, 374.0, 176.0, "Guardar aquí", false, Accion::GuardarPerfil(k));
+            continue;
+        };
+        if en_uso {
+            l.texto(x + 192.0, 148.0, "En uso", F_REG12, NARANJA_TXT(), true);
+        }
+        miniatura(l, marco, p.barra, p.traslucida, ctx.abajo);
+        let color = TONOS.get((p.tono as usize).wrapping_sub(1)).and_then(|t| u32::from_str_radix(&t.1[1..], 16).ok());
+        l.circulo(x + 22.0, 288.0, 6.0, if p.tono == TONO_NINGUNO { SEC() } else { color.unwrap_or(NARANJA) });
+        l.texto(x + 36.0, 279.0, ESTILOS[p.barra as usize % ESTILOS.len()].0, F_SEMI13, TEXTO(), false);
+        let sec = [p.v[CPU], p.v[MEM], p.v[GPU], p.v[DISCO], p.v[RED], p.v[PROC]];
+        l.texto(x + 16.0, 301.0, &if p.v[MIRADOR] { cuantas(&sec) } else { t("Mirador apagado").to_string() }, F_REG12, SEC(), false);
+        accion_boton(l, z, hover, x + 16.0, 328.0, 176.0, "Usar", true, Accion::UsarPerfil(k));
+        accion_boton(l, z, hover, x + 16.0, 374.0, 176.0, if ctx.confirmar == Some(k) { "Pulsa otra vez" } else { "Reemplazar" }, false, Accion::GuardarPerfil(k));
+    }
+    l.texto(CX, 443.0, "Cada perfil recuerda la barra de tareas, el tema, el tono y el Mirador.", F_REG14, TEXTO(), false);
+    l.texto(CX, 467.0, "También se eligen con clic derecho en el icono de Ascua, junto al reloj.", F_REG14, TEXTO(), false);
+}
+
+/// Fila de umbrales bajo una opcion de avisos.
+fn umbrales(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, y: f64, valores: [u8; 4], ahora: u8, texto: fn(u8) -> String, a: fn(u8) -> Accion) {
+    l.texto(345.0, y + 9.0, "Avisar desde", F_REG12, SEC(), false);
+    for (i, v) in valores.into_iter().enumerate() {
+        let (x, sel) = (497.0 + i as f64 * 108.0, ahora == v);
+        eleccion(l, z, hover, (x, y, 100.0, 36.0, 10.0), sel, a(v));
+        l.texto_centrado(x + 50.0, y + 9.0, &texto(v), if sel { F_SEMI13 } else { F_REG12 }, if sel { TEXTO() } else { SEC() });
+    }
+}
+
+fn grados(v: u8) -> String {
+    format!("{v} °C")
+}
+
+fn por_ciento(v: u8) -> String {
+    crate::idioma::cifra(format!("{v} %"))
+}
+
+fn pagina_avisos(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
+    cabecera(l, "Avisos y atajos", "Te avisa a tiempo y responde desde el teclado");
+    opcion(l, z, hover, (CX, 132.0, CW), 17, "Temperatura alta", "Si el procesador o la gráfica siguen calientes durante medio minuto", cfg.aviso_temp, None, Some(Accion::AvisoTemp));
+    umbrales(l, z, hover, 212.0, GRADOS, cfg.temp_max, grados, Accion::TempMax);
+    opcion(l, z, hover, (CX, 264.0, CW), 8, "Disco casi lleno", "Una vez por disco, cuando le queda poco espacio", cfg.aviso_disco, None, Some(Accion::AvisoDisco));
+    umbrales(l, z, hover, 344.0, LLENO, cfg.disco_max, por_ciento, Accion::DiscoMax);
+    accion_boton(l, z, hover, CX, 394.0, 164.0, "Probar aviso", false, Accion::ProbarAviso);
+    l.texto(461.0, 405.0, "Sale como una notificación de Windows.", F_REG12, SEC(), false);
+    rotulo(l, 450.0, "TECLADO");
+    opcion(l, z, hover, (CX, 470.0, CW), 23, "Atajos de teclado", "Funcionan desde cualquier programa", cfg.atajos, None, Some(Accion::Atajos));
+    let ocupadas: Vec<String> = LETRAS.iter().enumerate().filter(|(i, _)| ctx.ocupados >> i & 1 == 1).map(|(_, c)| c.to_string()).collect();
+    if ocupadas.is_empty() {
+        l.texto(CX, 553.0, "Ctrl + Alt + Mayús y:   M Mirador   ·   V Mezclador   ·   P Siguiente perfil", F_REG12, SEC(), false);
+    } else {
+        l.texto(CX, 553.0, &t("Otro programa ya usa Ctrl + Alt + Mayús + {a}. El resto funciona.").replace("{a}", &ocupadas.join(", ")), F_REG12, NARANJA_TXT(), false);
+    }
+}
+
+/// Lo que un lector de pantalla dice de cada control: su nombre y de que tipo es.
+pub fn describir(a: Accion, cfg: &Config, ctx: &Contexto) -> (String, Tipo) {
+    let par = |a: &str, b: &str| format!("{}: {}", t(a), t(b));
+    let solo = |s: &str| t(s).to_string();
+    match a {
+        Accion::Alt(MIRADOR) => (par("Mirador", "Visible"), Tipo::Interruptor(cfg.v[MIRADOR])),
+        Accion::Alt(CONG_TAPADO) => (solo("Parar si algo lo tapa"), Tipo::Interruptor(cfg.v[CONG_TAPADO])),
+        Accion::Alt(CONG_PANT) => (solo("Parar con juegos"), Tipo::Interruptor(cfg.v[CONG_PANT])),
+        Accion::Alt(i) => (par("Mirador", SECCIONES.iter().find(|s| s.0 == i).map_or("", |s| s.2)), Tipo::Interruptor(cfg.v[i])),
+        Accion::Tema(m) => (par("Tema", ["Sincronizado", "Claro", "Oscuro"][m as usize % 3]), Tipo::Opcion(cfg.tema == m)),
+        Accion::Tono(m) => (par("Tono", if m == TONO_AUTO { "Automático" } else { TONOS.get((m as usize).wrapping_sub(1)).map_or("Sin tinte", |t| t.0) }), Tipo::Opcion(cfg.tono == m)),
+        Accion::Barra(m) => (par("Barra de tareas", ESTILOS[m as usize % ESTILOS.len()].0), Tipo::Opcion(cfg.barra == m)),
+        Accion::Idioma(i) => (par("Idioma", ["El de Windows", "Español", "English", "Português"][i as usize % 4]), Tipo::Opcion(cfg.idioma == i)),
+        Accion::Pagina(p) => (solo(PAGINAS[p as usize % PAGINAS.len()].0), Tipo::Pagina(ctx.pagina == p)),
+        Accion::Esquina(i) => (par("Posición", NOMBRES_ESQUINA[i as usize % 4]), Tipo::Opcion(cfg.esquina == i)),
+        Accion::Traslucida(i) => (par("Transparencia", NOMBRES_TRASLUCIDA[i as usize % 4]), Tipo::Opcion(cfg.traslucida == i)),
+        Accion::Tamano(i) => (par("Tamaño", NOMBRES_TAMANO[i as usize % 3]), Tipo::Opcion(cfg.tamano == i)),
+        Accion::TempMax(v) => (format!("{}: {} {}", t("Temperatura alta"), t("Avisar desde"), grados(v)), Tipo::Opcion(cfg.temp_max == v)),
+        Accion::DiscoMax(v) => (format!("{}: {} {}", t("Disco casi lleno"), t("Avisar desde"), por_ciento(v)), Tipo::Opcion(cfg.disco_max == v)),
+        Accion::Ocultar => (solo("Ocultar mientras no se usa"), Tipo::Interruptor(cfg.ocultar)),
+        Accion::Graficas => (solo("Gráfica del último minuto"), Tipo::Interruptor(cfg.graficas)),
+        Accion::Bateria => (solo("Batería"), Tipo::Interruptor(cfg.bateria)),
+        Accion::AvisoTemp => (solo("Temperatura alta"), Tipo::Interruptor(cfg.aviso_temp)),
+        Accion::AvisoDisco => (solo("Disco casi lleno"), Tipo::Interruptor(cfg.aviso_disco)),
+        Accion::Atajos => (solo("Atajos de teclado"), Tipo::Interruptor(cfg.atajos)),
+        Accion::Mezclador => (solo("Mezclador junto al reloj"), Tipo::Interruptor(cfg.mezclador)),
+        Accion::Arranque => (solo("Abrir con Windows"), if ctx.arranque == crate::arranque::Arranque::Bloqueado { Tipo::Boton } else { Tipo::Interruptor(ctx.arranque == crate::arranque::Arranque::Si) }),
+        Accion::UsarPerfil(i) => (par("Usar", NOMBRES_PERFIL[i as usize % PERFILES]), Tipo::Boton),
+        Accion::GuardarPerfil(i) => {
+            let que = if ctx.confirmar == Some(i) { "Pulsa otra vez" } else if cfg.perfiles[i as usize % PERFILES].is_some() { "Reemplazar" } else { "Guardar aquí" };
+            (par(que, NOMBRES_PERFIL[i as usize % PERFILES]), Tipo::Boton)
+        }
+        Accion::Mover => (solo(if ctx.moviendo { "Cancelar" } else { "Mover con el ratón" }), Tipo::Boton),
+        Accion::ProbarAviso => (solo("Probar aviso"), Tipo::Boton),
+        Accion::Novedades => (solo("Buscar versión nueva"), Tipo::Boton),
+        Accion::AbrirMezclador => (solo("Abrir mezclador"), Tipo::Boton),
+        Accion::Dispositivos => (solo("Dispositivos de sonido"), Tipo::Boton),
+        Accion::Sensores => (solo("Activar sensores de la placa (pide permiso)"), Tipo::Boton),
+        Accion::Carpeta => (solo("Abrir carpeta de ajustes"), Tipo::Boton),
+        Accion::Gestion => (solo("Abrir gestión"), Tipo::Boton),
+        Accion::Salir => (solo("Salir de Ascua"), Tipo::Boton),
+        Accion::Cerrar => (solo("Cerrar"), Tipo::Boton),
+        Accion::Minimizar => (solo("Minimizar"), Tipo::Boton),
+    }
+}
+
+/// Numero fijo de cada control: el lector de pantalla lo reconoce aunque la pagina se vuelva a dibujar.
+pub fn numero(a: Accion) -> i32 {
+    let (familia, k) = match a {
+        Accion::Alt(i) => (1, i as i32),
+        Accion::Tema(i) => (2, i as i32),
+        Accion::Tono(i) => (3, i as i32),
+        Accion::Barra(i) => (4, i as i32),
+        Accion::Idioma(i) => (5, i as i32),
+        Accion::Pagina(i) => (6, i as i32),
+        Accion::Esquina(i) => (7, i as i32),
+        Accion::Tamano(i) => (8, i as i32),
+        Accion::TempMax(i) => (9, i as i32),
+        Accion::DiscoMax(i) => (10, i as i32),
+        Accion::UsarPerfil(i) => (11, i as i32),
+        Accion::GuardarPerfil(i) => (12, i as i32),
+        Accion::Ocultar => (13, 0),
+        Accion::Graficas => (14, 0),
+        Accion::Bateria => (15, 0),
+        Accion::Mover => (16, 0),
+        Accion::AvisoTemp => (17, 0),
+        Accion::AvisoDisco => (18, 0),
+        Accion::ProbarAviso => (19, 0),
+        Accion::Atajos => (20, 0),
+        Accion::Novedades => (21, 0),
+        Accion::Mezclador => (22, 0),
+        Accion::AbrirMezclador => (23, 0),
+        Accion::Dispositivos => (24, 0),
+        Accion::Sensores => (25, 0),
+        Accion::Arranque => (26, 0),
+        Accion::Carpeta => (27, 0),
+        Accion::Gestion => (28, 0),
+        Accion::Salir => (29, 0),
+        Accion::Cerrar => (30, 0),
+        Accion::Minimizar => (31, 0),
+        Accion::Traslucida(i) => (32, i as i32),
+    };
+    familia << 8 | k
 }
 
 fn pagina_barra(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     cabecera(l, "Barra de tareas", "Elige cómo se ve y si se esconde cuando no la usas");
-    miniatura(l, (CX, 132.0, CW, 108.0, 16.0), cfg.barra, ctx.abajo);
-    let vy = if ctx.abajo { 144.0 } else { 172.0 };
+    miniatura(l, (CX, 132.0, CW, 84.0, 16.0), cfg.barra, cfg.traslucida, ctx.abajo);
+    let vy = if ctx.abajo { 140.0 } else { 152.0 };
     l.rrect(441.0, vy, 328.0, 56.0, 10.0, FONDO(), 0.94);
     l.borde(441.0, vy, 328.0, 56.0, 10.0, BORDE(), 1.0);
     let (nombre, que) = ESTILOS[cfg.barra as usize % ESTILOS.len()];
     l.texto(457.0, vy + 10.0, &format!("{}: {}", t("Así se ve"), t(nombre)), F_SEMI13, TEXTO(), false);
     l.texto(457.0, vy + 30.0, que, F_REG12, SEC(), false);
-    rotulo(l, 256.0, "ESTILO");
+    rotulo(l, 230.0, "ESTILO");
     for (i, (t, _)) in ESTILOS.iter().enumerate() {
-        let (x, y, m) = (CX + (i % 4) as f64 * 165.0, 276.0 + (i / 4) as f64 * 90.0, i as u8);
+        let (x, y, m) = (CX + (i % 4) as f64 * 165.0, 250.0 + (i / 4) as f64 * 90.0, i as u8);
         eleccion(l, z, hover, (x, y, 153.0, 82.0, 14.0), cfg.barra == m, Accion::Barra(m));
-        miniatura(l, (x + 12.0, y + 8.0, 129.0, 46.0, 8.0), m, ctx.abajo);
+        miniatura(l, (x + 12.0, y + 8.0, 129.0, 46.0, 8.0), m, 0, ctx.abajo);
         l.texto_centrado(x + 76.5, y + 57.0, t, if cfg.barra == m { F_SEMI13 } else { F_REG12 }, if cfg.barra == m { TEXTO() } else { SEC() });
     }
-    rotulo(l, 463.0, "COMPORTAMIENTO");
-    opcion(l, z, hover, (CX, 484.0, CW), 1, "Ocultar mientras no se usa", "Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", cfg.ocultar, None, Some(Accion::Ocultar));
-    l.texto(CX, 566.0, "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad.", F_REG12, TENUE(), false);
+    l.texto(CX, 441.0, "Transparencia", F_SEMI14, TEXTO(), false);
+    for (i, t) in NOMBRES_TRASLUCIDA.iter().enumerate() {
+        let (x, sel) = (446.0 + i as f64 * 123.0, cfg.traslucida == i as u8);
+        eleccion(l, z, hover, (x, 434.0, 114.0, 34.0, 10.0), sel, Accion::Traslucida(i as u8));
+        l.texto_centrado(x + 57.0, 442.0, t, if sel { F_SEMI13 } else { F_REG12 }, if sel { TEXTO() } else { SEC() });
+    }
+    opcion(l, z, hover, (CX, 480.0, CW), 1, "Ocultar mientras no se usa", "Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", cfg.ocultar, None, Some(Accion::Ocultar));
+    l.texto(CX, 562.0, "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad.", F_REG12, TENUE(), false);
 }
 
 fn pagina_sonido(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option<Accion>) {
@@ -653,6 +875,7 @@ fn pagina_general(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Context
     l.texto(433.0, 335.0, "No usa internet, no envía datos y no necesita cuenta.", F_REG14, TEXTO(), false);
     l.texto(433.0, 357.0, &format!("© 2026 {}. {}", env!("CARGO_PKG_AUTHORS"), t("Todos los derechos reservados.")), F_REG14, TEXTO(), false);
     accion_boton(l, z, hover, CX, 414.0, 212.0, "Abrir carpeta de ajustes", false, Accion::Carpeta);
+    accion_boton(l, z, hover, CX + 224.0, 414.0, 232.0, "Buscar versión nueva", false, Accion::Novedades);
     rotulo(l, 474.0, "IDIOMA");
     // Cada idioma en su propio idioma: se tiene que reconocer aunque la ventana este en otro.
     for (i, n) in ["El de Windows", "Español", "English", "Português"].into_iter().enumerate() {
@@ -786,7 +1009,7 @@ impl Ventana {
 mod pruebas {
     use super::*;
 
-    const CFG: Config = Config { v: [true; N], tono: TONO_AUTO, tema: TEMA_WINDOWS, barra: 0, ocultar: false, mezclador: true, idioma: 0 };
+    const CFG: Config = INICIAL;
 
     const DESPLEGABLE: u8 = PAGINAS.len() as u8;
 
@@ -817,9 +1040,12 @@ mod pruebas {
                 let foto = crate::idioma::detras(an, al, if pagina == DESPLEGABLE { 1480 } else { 440 }, if pagina == DESPLEGABLE { 60 } else { 240 });
                 l.esmerilar(&crate::cristal::Cristal::reducir(&foto, an as usize, al as usize), 0, FONDO(), VIDRIO);
                 l.vidrio = l.copiar(0.0, 0.0, an as f64 / esc + 1.0, al as f64 / esc + 1.0);
-                let cfg = Config { barra: crate::barra::ISLAS, tono: 6, tema, ..CFG };
+                let mut cfg = Config { barra: crate::barra::ISLAS, tono: 6, tema, graficas: true, aviso_temp: true, aviso_disco: true, atajos: true, ..CFG };
+                let mut v = [true; N];
+                (v[GPU], v[DISCO], v[RED], v[PROC]) = (false, false, false, false);
+                cfg.perfiles = [Some(cfg.perfil()), Some(Config { v, tono: 3, tema, ..CFG }.perfil()), None];
                 let con = Consumo { ram: crate::idioma::cifra("10.9 MB".into()), cpu: crate::idioma::cifra("0.02 %".into()), hist: (0..40).map(|i| (i * 7 % 10) as f32 / 9.0).collect() };
-                let ctx = Contexto { pagina, placa: true, sensores: true, ..Default::default() };
+                let ctx = Contexto { pagina, placa: true, sensores: true, bateria: true, ..Default::default() };
                 if pagina == DESPLEGABLE {
                     dibujar_flyout(&mut l, &Config { v: std::array::from_fn(|i| i != DISCO), ..cfg }, &ctx, &t("Activo · {n} secciones visibles").replace("{n}", "5"), None);
                     vivo_flyout(&mut l, &con);
@@ -875,7 +1101,10 @@ mod pruebas {
         assert!(ir(0, Accion::Alt(PROC), Dir::Izq) == Accion::Alt(RED));
         // En el borde el foco se queda.
         assert!(ir(0, Accion::Alt(GPU), Dir::Der) == Accion::Alt(GPU));
-        assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && ir(P_BARRA, Accion::Barra(6), Dir::Abajo) == Accion::Ocultar);
+        assert!(ir(0, Accion::Esquina(0), Dir::Der) == Accion::Esquina(1) && ir(0, Accion::Esquina(0), Dir::Abajo) == Accion::Mover);
+        assert!(ir(P_AVISOS, Accion::TempMax(80), Dir::Der) == Accion::TempMax(85) && ir(P_AVISOS, Accion::TempMax(80), Dir::Abajo) == Accion::AvisoDisco);
+        assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && matches!(ir(P_BARRA, Accion::Barra(6), Dir::Abajo), Accion::Traslucida(_)));
+        assert!(ir(P_BARRA, Accion::Traslucida(1), Dir::Der) == Accion::Traslucida(2) && ir(P_BARRA, Accion::Traslucida(1), Dir::Abajo) == Accion::Ocultar);
     }
 
     #[test]
@@ -921,8 +1150,10 @@ mod pruebas {
             for pagina in 0..=DESPLEGABLE {
                 for k in 0..8u8 {
                     crate::idioma::CAJAS.take();
-                    let cfg = Config { v: [k % 2 == 0; N], tono: if k == 7 { TONO_PROPIO } else { k }, barra: k, ..CFG };
-                    let ctx = Contexto { pagina, placa: true, sensores: k % 2 == 0, arranque: if k % 2 == 0 { Arranque::Si } else { Arranque::Bloqueado }, ..Default::default() };
+                    let par = k % 2 == 0;
+                    let mut cfg = Config { v: [par; N], tono: if k == 7 { TONO_PROPIO } else { k }, barra: k, graficas: par, aviso_temp: par, aviso_disco: par, atajos: par, ..CFG };
+                    cfg.perfiles = [Some(cfg.perfil()), (k > 3).then(|| CFG.perfil()), None];
+                    let ctx = Contexto { pagina, placa: true, sensores: k % 2 == 0, arranque: if par { Arranque::Si } else { Arranque::Bloqueado }, bateria: k > 2, moviendo: par, confirmar: (k < 4).then_some(0), ocupados: k, abajo: false };
                     let (an, z) = if pagina == DESPLEGABLE {
                         let mut l = Lienzo::nuevo(FLY_ANCHO, FLY_ALTO, 1.0).expect("lienzo");
                         (FLY_ANCHO, dibujar_flyout(&mut l, &cfg, &ctx, "En pausa: el panel no se ve", None))
@@ -936,6 +1167,30 @@ mod pruebas {
             }
         }
         assert!(mal.is_empty(), "{mal:#?}");
+    }
+
+    /// Un lector de pantalla encuentra en cada control un nombre propio, traducido y que no se confunde con otro.
+    #[test]
+    fn cada_control_tiene_nombre_para_el_lector_de_pantalla() {
+        let mut dichos = Vec::new();
+        for idioma in crate::idioma::ES..=crate::idioma::PT {
+            crate::idioma::elegir(idioma);
+            crate::idioma::VISTOS.take();
+            for p in 0..=DESPLEGABLE {
+                let ctx = Contexto { pagina: p, ..Default::default() };
+                let z = zonas_gestion(p);
+                let nombres: Vec<String> = z.iter().map(|z| describir(z.a, &CFG, &ctx).0).collect();
+                let numeros: Vec<i32> = z.iter().map(|z| numero(z.a)).collect();
+                for i in 0..z.len() {
+                    assert!(nombres[i].trim().len() > 1 && !nombres[i].ends_with(": "), "pagina {p}: control sin nombre");
+                    assert!(!nombres[..i].contains(&nombres[i]) && !numeros[..i].contains(&numeros[i]), "pagina {p}: repetido {}", nombres[i]);
+                }
+                dichos.extend(nombres);
+            }
+            let mal = crate::idioma::revisar("nombres", 9999.0, &[]);
+            assert!(mal.iter().all(|m| !m.contains("sin traducir")), "{mal:#?}");
+            crate::idioma::CAJAS.take();
+        }
     }
 
     #[test]

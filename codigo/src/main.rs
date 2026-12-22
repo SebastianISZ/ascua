@@ -6,15 +6,19 @@
 //!      ascua.exe --salir  cierra la instancia en marcha
 #![windows_subsystem = "windows"]
 
+mod accesible;
 mod arranque;
+mod avisos;
 mod bandeja;
 mod config;
 mod cristal;
 mod cubierta;
 mod datos;
+mod filo;
 mod gestion;
 mod guardia;
 mod lienzo;
+mod lugar;
 mod barra;
 mod amd;
 mod audio;
@@ -57,6 +61,14 @@ const ID_SALIR: usize = 2;
 const ID_PLACA: usize = 3;
 const ID_MEZCLADOR: usize = 4;
 const ID_DISPOSITIVOS: usize = 5;
+/// Y los dos siguientes: uno por perfil.
+const ID_PERFIL: usize = 10;
+const NOVEDADES: &str = "https://github.com/SebastianISZ/ascua/releases/latest";
+/// Cada cuanto se miran la temperatura y los discos para los avisos.
+const AVISO_CALOR_MS: u64 = 10_000;
+const AVISO_DISCO_MS: u64 = 60_000;
+/// Sin arrastrarlo en este tiempo, el Mirador vuelve a su sitio.
+const MOVER_MS: u64 = 60_000;
 const TIC_NORMAL: u32 = 1000;
 const TIC_CONGELADO: u32 = 2000;
 const MSG_GESTION: u32 = WM_APP + 2;
@@ -106,10 +118,29 @@ struct Estado {
     flyout: Option<Ventana>,
     gestion: Option<Ventana>,
     islas: Option<islas::Islas>,
+    filo: Option<filo::Filo>,
     oculta: Option<ocultar::Ocultar>,
     guardia: guardia::Guardia,
     msg_shell: u32,
     rafaga: u8,
+    historia: ui::Historia,
+    /// Cuantos discos y si hay bateria: de ello depende el alto del panel.
+    discos: usize,
+    bateria: bool,
+    moviendo: Option<Mover>,
+    confirmar: Option<u8>,
+    calor: [avisos::Calor; 2],
+    calor_ms: u64,
+    disco_ms: u64,
+    atajos: bool,
+    ocupados: u8,
+}
+
+/// El Mirador se esta moviendo.
+struct Mover {
+    desde: u64,
+    /// Punto del panel por el que lo tiene cogido el raton.
+    agarre: Option<(i32, i32)>,
 }
 
 static mut ESTADO: Option<Estado> = None;
@@ -131,9 +162,65 @@ unsafe fn prioridad(atento: bool) {
     SetProcessInformation(yo, PROCESS_POWER_THROTTLING, &st as *const _ as *const c_void, std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32);
 }
 
-/// Esquina superior derecha, a 16 px del borde y 64 px de arriba (deja libre la barra de tareas superior).
-unsafe fn posicion_panel(ancho: i32, esc: f64) -> POINT {
-    POINT { x: (GetSystemMetrics(0) - ancho - (16.0 * esc).round() as i32).max(0), y: (64.0 * esc).round() as i32 }
+/// Lo que muestra el panel con estos ajustes, la escala a la que cabe en su pantalla y donde queda.
+unsafe fn medidas(cfg: &Config, discos: usize, bateria: bool, esc: f64) -> (ui::Forma, f64, POINT) {
+    let forma = ui::Forma { sec: cfg.secciones(), discos, graficas: cfg.graficas, bateria: cfg.bateria && bateria };
+    let m = lugar::pantalla(cfg.punto);
+    let esc = lugar::escala(esc * config::TAMANOS[cfg.tamano as usize % config::TAMANOS.len()], forma.alto(), &m);
+    let px = |v: i32| (v as f64 * esc).round() as i32;
+    let (x, y) = lugar::colocar(&m, px(ui::ANCHO), px(forma.alto()), esc, cfg.esquina, cfg.punto);
+    (forma, esc, POINT { x, y })
+}
+
+/// Lleva el panel a la forma, el tamano y el sitio que tocan. true si hubo que crear otro lienzo (aun sin dibujar).
+unsafe fn ajustar_panel(e: &mut Estado) -> bool {
+    let (forma, esc, pos) = medidas(&e.cfg, e.discos, e.bateria, e.esc);
+    let otro = e.pintor.forma != forma || e.pintor.s != esc;
+    if otro {
+        e.pintor = ui::Pintor::nuevo(esc, forma);
+    }
+    if e.moviendo.is_none() {
+        e.pos = pos;
+        SetWindowPos(e.hwnd, null_mut(), pos.x, pos.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    e.rect = RECT { left: e.pos.x, top: e.pos.y, right: e.pos.x + e.pintor.ancho, bottom: e.pos.y + e.pintor.alto };
+    otro
+}
+
+/// Deja el Mirador en manos del raton: encima de todo, con borde naranja y sin pausas.
+unsafe fn empezar_mover(e: &mut Estado) {
+    e.moviendo = Some(Mover { desde: GetTickCount64(), agarre: None });
+    if e.congelado {
+        e.congelado = false;
+        e.lector.cebar(e.cfg.secciones());
+        SetTimer(e.hwnd, 1, TIC_NORMAL, null_mut());
+    }
+    SetWindowLongW(e.hwnd, GWL_EXSTYLE, GetWindowLongW(e.hwnd, GWL_EXSTYLE) & !(WS_EX_TRANSPARENT as i32));
+    SetWindowPos(e.hwnd, -1isize as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    dibujar_panel(e);
+}
+
+/// Lo deja donde se solto (`aqui`) o lo devuelve a su sitio, otra vez al fondo y sin recibir clics.
+unsafe fn acabar_mover(e: &mut Estado, aqui: bool) {
+    if e.moviendo.take().is_none() {
+        return;
+    }
+    ReleaseCapture();
+    if aqui {
+        let (an, al) = (e.pintor.ancho, e.pintor.alto);
+        let centro = (e.pos.x + an / 2, e.pos.y + al / 2);
+        let m = lugar::pantalla(Some(centro));
+        let p = lugar::imantar((e.pos.x, e.pos.y), &m, an, al, e.pintor.s);
+        // Soltado en una esquina, se queda con ella aunque cambien el tamano o las secciones; el punto dice en que pantalla.
+        let esquina = (0..config::LIBRE).find(|i| lugar::colocar(&m, an, al, e.pintor.s, *i, None) == p);
+        e.cfg.esquina = esquina.unwrap_or(config::LIBRE);
+        e.cfg.punto = Some(if esquina.is_some() { centro } else { p });
+        config::guardar(&e.cfg);
+    }
+    SetWindowLongW(e.hwnd, GWL_EXSTYLE, GetWindowLongW(e.hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT as i32);
+    SetWindowPos(e.hwnd, 1 as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    colocar_panel(e);
+    refrescar_gui(e);
 }
 
 unsafe fn presentar(e: &mut Estado) {
@@ -179,9 +266,12 @@ unsafe fn ajustar_islas(e: &mut Estado) {
         e.oculta = None;
         recorte::restaurar(); // y colocar_barra vuelve a poner las islas si tocan
     }
-    let tocada = barra::recortada(e.cfg.barra) || e.oculta.is_some();
+    if barra::recortada(e.cfg.barra) != e.filo.is_some() {
+        e.filo = if e.filo.is_none() { Some(filo::Filo::nuevo(&w(CLASE_BORDE), e.hinst)) } else { None };
+    }
+    let tocada = barra::recortada(e.cfg.barra) || e.cfg.traslucida > 0 || e.oculta.is_some();
     e.guardia.ajustar(tocada);
-    if !tocada {
+    if !barra::recortada(e.cfg.barra) && e.oculta.is_none() {
         recorte::restaurar();
     }
 }
@@ -238,9 +328,17 @@ unsafe fn colocar_barra(e: &mut Estado) {
         return;
     }
     let tapada = cubierta::pantalla_completa();
-    let Some((h, r)) = recorte::barra() else { return recorte::restaurar() };
+    let Some((h, r)) = recorte::barra() else {
+        if let Some(f) = e.filo.as_mut() {
+            f.ocultar();
+        }
+        return recorte::restaurar();
+    };
     if let Some(o) = e.oculta.as_mut() {
         o.colocar_zona(&r, tapada);
+    }
+    if let Some(f) = e.filo.as_mut().filter(|_| tapada) {
+        f.ocultar();
     }
     if tapada {
         return; // con un juego a pantalla completa la barra no se ve: no se trabaja
@@ -253,6 +351,10 @@ unsafe fn colocar_barra(e: &mut Estado) {
         None => Vec::new(),
     };
     recorte::aplicar(h, &r, modo, &bloques, e.esc, asoma);
+    if let Some(f) = e.filo.as_mut() {
+        // Mientras la barra se desliza no hay bordes: dura una decima de segundo.
+        if asoma < 1.0 { f.ocultar() } else { f.poner(h, &r, filo::Trazo { caja: recorte::caja(modo, r.bottom - r.top, e.esc, recorte::arriba(&r)), bloques, grosor: recorte::grosor(e.esc), opacidad: barra::OPACIDAD[e.cfg.traslucida as usize % 4], oscura: tema::barra_oscura() }) }
+    }
     if e.oculta.is_some() {
         recorte::ceder(&r, true);
     }
@@ -261,12 +363,20 @@ unsafe fn colocar_barra(e: &mut Estado) {
 /// Mide y dibuja el panel; presenta solo si algo visible cambio.
 unsafe fn dibujar_panel(e: &mut Estado) {
     let m = e.lector.muestrear(e.cfg.secciones());
+    let discos = if e.cfg.v[config::DISCO] { m.discos.len().max(1) } else { e.discos };
+    if (discos, m.bateria.is_some()) != (e.discos, e.bateria) {
+        (e.discos, e.bateria) = (discos, m.bateria.is_some()); // se conecto o se quito un disco
+        ajustar_panel(e);
+    }
+    if e.cfg.graficas {
+        e.historia.anotar(&m);
+    }
     let mut t = SYSTEMTIME::default();
     GetLocalTime(&mut t);
     let ms = GetTickCount64();
     let (hora, fecha) = hora_y_fecha(&t);
     let activo = idioma::t("activo {d} d {h} h").replace("{d}", &(ms / 86_400_000).to_string()).replace("{h}", &((ms / 3_600_000) % 24).to_string());
-    let vista = ui::Vista { hora: &hora, fecha: &fecha, activo: &activo, cpu_nombre: &e.cpu_nombre };
+    let vista = ui::Vista { hora: &hora, fecha: &fecha, activo: &activo, cpu_nombre: &e.cpu_nombre, historia: e.cfg.graficas.then_some(&e.historia), moviendo: e.moviendo.is_some() };
     if e.pintor.render(&m, &vista) {
         presentar(e);
     }
@@ -330,6 +440,7 @@ unsafe fn tick() {
         }
     }
     barra::aplicar(e.cfg.barra);
+    barra::opacidad(e.cfg.traslucida);
     ajustar_islas(e);
     if !e.en_bandeja {
         e.en_bandeja = bandeja::anadir(e.hwnd, bandeja::ASCUA, e.icono, "Ascua");
@@ -368,12 +479,17 @@ unsafe fn tick() {
         e.cons_salto = true;
         e.cons_raw.clear();
     }
+    revisar_avisos(e, ahora);
+    if e.moviendo.as_ref().map_or(false, |m| m.agarre.is_none() && ahora - m.desde > MOVER_MS) {
+        acabar_mover(e, false);
+    }
     let mirador = e.cfg.v[config::MIRADOR];
     // Con Mirador apagado no hay nada que proteger: se evita recorrer la lista de ventanas.
-    let oculto = mirador && ((e.cfg.v[config::CONG_TAPADO] && cubierta::panel_tapado(e.hwnd, e.rect)) || (e.cfg.v[config::CONG_PANT] && cubierta::pantalla_completa()));
+    let oculto = mirador && e.moviendo.is_none() && ((e.cfg.v[config::CONG_TAPADO] && cubierta::panel_tapado(e.hwnd, e.rect)) || (e.cfg.v[config::CONG_PANT] && cubierta::pantalla_completa()));
     if !mirador || oculto {
         if !e.congelado {
             e.congelado = true;
+            e.historia.olvidar();
             // Al congelar se devuelve la memoria al sistema (queda en un par de MB).
             SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
             SetTimer(e.hwnd, 1, TIC_CONGELADO, null_mut());
@@ -390,15 +506,98 @@ unsafe fn tick() {
     dibujar_panel(e);
     colocar_barra(e);
     // Mantener la ventana al fondo (por debajo de las demas, sin tomar el foco).
+    if e.moviendo.is_some() {
+        return;
+    }
     SetWindowPos(e.hwnd, 1 as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-/// Crea de nuevo el lienzo del panel cuando cambian las secciones visibles.
-unsafe fn reconstruir_panel(e: &mut Estado) {
-    e.pintor = ui::Pintor::nuevo(e.esc, e.cfg.secciones());
-    e.rect.bottom = e.rect.top + e.pintor.alto;
+/// Ajusta el panel tras un cambio de secciones, tamano, sitio o pantalla, y lo dibuja si se ve.
+unsafe fn colocar_panel(e: &mut Estado) {
+    ajustar_panel(e);
+    e.pintor.invalidar();
     if e.cfg.v[config::MIRADOR] && !e.congelado {
         dibujar_panel(e);
+    }
+}
+
+/// Mira si hay algo de lo que avisar. Funciona tambien con el Mirador apagado o en pausa.
+unsafe fn revisar_avisos(e: &mut Estado, ahora: u64) {
+    if e.cfg.aviso_temp && ahora.saturating_sub(e.calor_ms) >= AVISO_CALOR_MS {
+        e.calor_ms = ahora;
+        let (cpu, gpu) = e.lector.grados();
+        for (i, (v, titulo)) in [(cpu, "El procesador está a {n} °C"), (gpu, "La gráfica está a {n} °C")].into_iter().enumerate() {
+            if e.calor[i].anotar(ahora, v, e.cfg.temp_max) {
+                bandeja::avisar(e.hwnd, e.icono_g, &idioma::t(titulo).replace("{n}", &format!("{v:.0}")), idioma::t("Lleva medio minuto así. Revisa la ventilación o cierra lo que más usa."));
+            }
+        }
+    }
+    if e.cfg.aviso_disco && ahora.saturating_sub(e.disco_ms) >= AVISO_DISCO_MS {
+        e.disco_ms = ahora;
+        let antes = e.cfg.avisados;
+        for d in datos::discos() {
+            if avisos::disco(&mut e.cfg.avisados, d.letra, d.lleno(), e.cfg.disco_max) {
+                bandeja::avisar(e.hwnd, e.icono_g, &idioma::t("Queda poco espacio en {d}:").replace("{d}", &d.letra.to_string()), &idioma::cifra(idioma::t("Está al {n} %. Libera espacio para que Windows siga bien.").replace("{n}", &format!("{:.0}", d.lleno()))));
+            }
+        }
+        if e.cfg.avisados != antes {
+            config::guardar(&e.cfg);
+        }
+    }
+}
+
+/// Pone o quita los atajos de teclado y anota los que ya tenia otro programa.
+unsafe fn ajustar_atajos(e: &mut Estado) {
+    if e.cfg.atajos == e.atajos {
+        return;
+    }
+    (e.atajos, e.ocupados) = (e.cfg.atajos, 0);
+    for (i, letra) in gestion::LETRAS.into_iter().enumerate() {
+        if !e.atajos {
+            UnregisterHotKey(e.hwnd, i as i32 + 1);
+        } else if RegisterHotKey(e.hwnd, i as i32 + 1, 0x4007, letra as u32) == 0 {
+            e.ocupados |= 1 << i; // 0x4007: Alt + Ctrl + Mayus, sin repetir al mantenerlas
+        }
+    }
+}
+
+/// Aplica todo lo que cambio respecto a `antes` (al usar un perfil cambia mucho a la vez).
+unsafe fn renovar(antes: Config) {
+    let Some(e) = estado() else { return };
+    config::guardar(&e.cfg);
+    if (antes.tema, antes.tono) != (e.cfg.tema, e.cfg.tono) {
+        tema::elegir(e.cfg.tema);
+        tema::releer();
+        tema::refrescar();
+        e.sonido_en_bandeja &= !e.cfg.mezclador; // el altavoz puede cambiar de color
+    }
+    if antes.v[config::MIRADOR] != e.cfg.v[config::MIRADOR] {
+        mostrar_mirador(e);
+    }
+    ajustar_sonido(e);
+    barra::aplicar(e.cfg.barra);
+    barra::opacidad(e.cfg.traslucida);
+    ajustar_islas(e);
+    colocar_barra(e);
+    e.lector.cebar(e.cfg.secciones());
+    colocar_panel(e);
+    for v in [e.gestion.as_mut(), e.flyout.as_mut()].into_iter().flatten() {
+        v.clave = None;
+    }
+    tick();
+    if let Some(e) = estado() {
+        refrescar_gui(e);
+    }
+}
+
+/// Muestra o esconde el panel segun el ajuste.
+unsafe fn mostrar_mirador(e: &mut Estado) {
+    if e.cfg.v[config::MIRADOR] {
+        e.congelado = true; // al reanudar se ceba el lector antes de leer
+        ShowWindow(e.hwnd, SW_SHOWNOACTIVATE);
+        SetTimer(e.hwnd, 1, TIC_NORMAL, null_mut());
+    } else {
+        ShowWindow(e.hwnd, SW_HIDE);
     }
 }
 
@@ -438,6 +637,10 @@ unsafe fn pintar_gui(e: &mut Estado, gestion: bool) {
             placa: gestion && v.pagina == gestion::P_RENDIMIENTO && equipo::placa_asus(),
             sensores: gestion && v.pagina == gestion::P_RENDIMIENTO && placa::leer().cpu_temp > 0.0,
             arranque: if gestion && v.pagina == gestion::P_GENERAL { arranque::leer() } else { Default::default() },
+            bateria: e.bateria,
+            moviendo: e.moviendo.is_some(),
+            confirmar: e.confirmar,
+            ocupados: e.ocupados,
         };
         v.dibujar(&cfg, &ctx, &txt, &con, x, y);
     }
@@ -528,8 +731,8 @@ unsafe fn abrir(que: &str) {
     ShellExecuteW(null_mut(), w("open").as_ptr(), w(que).as_ptr(), std::ptr::null(), std::ptr::null(), 1);
 }
 
-/// Abre el mezclador junto a su icono; si ya esta abierto, lo cierra.
-unsafe fn alternar_mezclador() {
+/// Abre el mezclador centrado en `x` (sin ella, donde esta el raton); si ya esta abierto, lo cierra.
+unsafe fn alternar_mezclador(x: Option<i32>) {
     let Some(e) = estado() else { return };
     if let Some(m) = e.mezclador.as_mut() {
         if m.visible() {
@@ -544,6 +747,7 @@ unsafe fn alternar_mezclador() {
     prioridad(true);
     let mut p = POINT::default();
     GetCursorPos(&mut p);
+    p.x = x.unwrap_or(p.x);
     let a = area_libre(e);
     // Abierto desde el desplegable, este sigue a la vista: que no salga en el vidrio.
     let fly = e.flyout.as_ref().map_or(null_mut(), |v| v.hwnd);
@@ -656,21 +860,104 @@ unsafe fn abrir_gestion() {
 }
 
 unsafe fn aplicar(a: Accion) {
+    if let Some(e) = estado() {
+        if a != Accion::Mover {
+            acabar_mover(e, false);
+        }
+        if !matches!(a, Accion::GuardarPerfil(_)) {
+            e.confirmar = None;
+        }
+    }
     match a {
+        Accion::Mover => {
+            let Some(e) = estado() else { return };
+            if e.moviendo.is_some() {
+                return acabar_mover(e, false);
+            }
+            if !e.cfg.v[config::MIRADOR] {
+                e.cfg.v[config::MIRADOR] = true;
+                config::guardar(&e.cfg);
+                mostrar_mirador(e);
+            }
+            empezar_mover(e);
+            refrescar_gui(e);
+        }
+        Accion::Esquina(_) | Accion::Tamano(_) | Accion::Graficas | Accion::Bateria => {
+            let Some(e) = estado() else { return };
+            match a {
+                Accion::Esquina(i) => e.cfg.esquina = i,
+                Accion::Tamano(i) => e.cfg.tamano = i,
+                Accion::Graficas => e.cfg.graficas = !e.cfg.graficas,
+                _ => e.cfg.bateria = !e.cfg.bateria,
+            }
+            e.historia.olvidar();
+            config::guardar(&e.cfg);
+            colocar_panel(e);
+            tick();
+            if let Some(e) = estado() {
+                refrescar_gui(e);
+            }
+        }
+        Accion::UsarPerfil(i) => {
+            let Some(e) = estado() else { return };
+            let antes = e.cfg;
+            if let Some(p) = antes.perfiles[i as usize % config::PERFILES] {
+                e.cfg.usar(&p);
+                renovar(antes);
+            }
+        }
+        Accion::GuardarPerfil(i) => {
+            let Some(e) = estado() else { return };
+            let k = i as usize % config::PERFILES;
+            // Reemplazar uno guardado pide una segunda pulsacion: no se puede deshacer.
+            if e.cfg.perfiles[k].is_some() && e.confirmar != Some(i) {
+                e.confirmar = Some(i);
+            } else {
+                e.confirmar = None;
+                e.cfg.perfiles[k] = Some(e.cfg.perfil());
+                config::guardar(&e.cfg);
+            }
+            refrescar_gui(e);
+        }
+        Accion::AvisoTemp | Accion::AvisoDisco | Accion::TempMax(_) | Accion::DiscoMax(_) => {
+            let Some(e) = estado() else { return };
+            match a {
+                Accion::AvisoTemp => e.cfg.aviso_temp = !e.cfg.aviso_temp,
+                Accion::AvisoDisco => e.cfg.aviso_disco = !e.cfg.aviso_disco,
+                Accion::TempMax(v) => e.cfg.temp_max = v,
+                Accion::DiscoMax(v) => e.cfg.disco_max = v,
+                _ => {}
+            }
+            // Cambiar el ajuste es empezar de nuevo: se mira ya y se puede volver a avisar.
+            if matches!(a, Accion::AvisoTemp | Accion::TempMax(_)) {
+                (e.calor, e.calor_ms) = (Default::default(), 0);
+            } else {
+                (e.cfg.avisados, e.disco_ms) = (0, 0);
+            }
+            config::guardar(&e.cfg);
+            refrescar_gui(e);
+        }
+        Accion::ProbarAviso => {
+            if let Some(e) = estado() {
+                bandeja::avisar(e.hwnd, e.icono_g, idioma::t("Así te avisará Ascua"), idioma::t("Todo está bien: es solo una prueba."));
+            }
+        }
+        Accion::Atajos => {
+            let Some(e) = estado() else { return };
+            e.cfg.atajos = !e.cfg.atajos;
+            config::guardar(&e.cfg);
+            ajustar_atajos(e);
+            refrescar_gui(e);
+        }
+        Accion::Novedades => abrir(NOVEDADES),
         Accion::Alt(i) => {
             let Some(e) = estado() else { return };
             e.cfg.v[i] = !e.cfg.v[i];
             config::guardar(&e.cfg);
             if i == config::MIRADOR {
-                if e.cfg.v[i] {
-                    e.congelado = true; // al reanudar se ceba el lector antes de leer
-                    ShowWindow(e.hwnd, SW_SHOWNOACTIVATE);
-                    SetTimer(e.hwnd, 1, TIC_NORMAL, null_mut());
-                } else {
-                    ShowWindow(e.hwnd, SW_HIDE);
-                }
+                mostrar_mirador(e);
             } else if (config::CPU..=config::PROC).contains(&i) {
-                reconstruir_panel(e);
+                colocar_panel(e);
             }
             tick();
             if let Some(e) = estado() {
@@ -734,6 +1021,15 @@ unsafe fn aplicar(a: Accion) {
             }
             refrescar_gui(e);
         }
+        Accion::Traslucida(i) => {
+            let Some(e) = estado() else { return };
+            e.cfg.traslucida = i;
+            config::guardar(&e.cfg);
+            barra::opacidad(i);
+            ajustar_islas(e);
+            colocar_barra(e);
+            refrescar_gui(e);
+        }
         Accion::Ocultar => {
             let Some(e) = estado() else { return };
             e.cfg.ocultar = !e.cfg.ocultar;
@@ -756,7 +1052,7 @@ unsafe fn aplicar(a: Accion) {
             ajustar_sonido(e);
             refrescar_gui(e);
         }
-        Accion::AbrirMezclador => alternar_mezclador(),
+        Accion::AbrirMezclador => alternar_mezclador(None),
         Accion::Dispositivos => abrir("ms-settings:sound"),
         Accion::Sensores => activar_sensores(),
         Accion::Arranque => {
@@ -819,6 +1115,13 @@ unsafe fn menu_contextual(sonido: bool) {
     if equipo::placa_asus() && placa::leer().cpu_temp <= 0.0 {
         AppendMenuW(menu, MF_STRING, ID_PLACA, w(idioma::t("Activar sensores de la placa (pide permiso)")).as_ptr());
     }
+    if let Some(c) = estado().map(|e| e.cfg).filter(|c| !sonido && c.perfiles.iter().any(Option::is_some)) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        for (i, p) in c.perfiles.iter().enumerate().filter_map(|(i, p)| p.map(|p| (i, p))) {
+            let nombre = format!("{}: {}", idioma::t("Usar"), idioma::t(gestion::NOMBRES_PERFIL[i]));
+            AppendMenuW(menu, if p == c.perfil() { MF_CHECKED } else { MF_STRING }, ID_PERFIL + i, w(&nombre).as_ptr());
+        }
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING, ID_SALIR, w(idioma::t("Salir de Ascua")).as_ptr());
     let mut p = POINT::default();
@@ -833,6 +1136,7 @@ unsafe fn menu_contextual(sonido: bool) {
         ID_PLACA => activar_sensores(),
         ID_DISPOSITIVOS => aplicar(Accion::Dispositivos),
         ID_MEZCLADOR => aplicar(Accion::Mezclador),
+        i if (ID_PERFIL..ID_PERFIL + config::PERFILES).contains(&i) => aplicar(Accion::UsarPerfil((i - ID_PERFIL) as u8)),
         _ => {}
     }
 }
@@ -844,6 +1148,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             e.en_bandeja = bandeja::anadir(h, bandeja::ASCUA, e.icono, "Ascua"); // el Explorador se reinicio: volver a poner el icono
             // La barra es otra ventana, sin forma ni color: se le devuelven ya, sin esperar al tic.
             barra::aplicar(e.cfg.barra);
+            barra::opacidad(e.cfg.traslucida);
             if let Some(i) = e.islas.as_ref() {
                 i.pedir();
             }
@@ -859,7 +1164,69 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             return 0;
         }
     }
+    let punto = || {
+        let mut p = POINT::default();
+        GetCursorPos(&mut p);
+        p
+    };
     match m {
+        WM_SETCURSOR if estado().map_or(false, |e| e.moviendo.is_some()) => {
+            SetCursor(LoadCursorW(null_mut(), 32646)); // las cuatro flechas de mover
+            1
+        }
+        WM_LBUTTONDOWN => {
+            if let Some(e) = estado() {
+                let (p, pos) = (punto(), (e.pos.x, e.pos.y));
+                if let Some(v) = e.moviendo.as_mut() {
+                    v.agarre = Some((p.x - pos.0, p.y - pos.1));
+                    SetCapture(h);
+                }
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            if let Some(e) = estado() {
+                if let Some((dx, dy)) = e.moviendo.as_ref().and_then(|v| v.agarre) {
+                    let p = punto();
+                    e.pos = POINT { x: p.x - dx, y: p.y - dy };
+                    SetWindowPos(h, null_mut(), e.pos.x, e.pos.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            if let Some(e) = estado().filter(|e| e.moviendo.as_ref().map_or(false, |v| v.agarre.is_some())) {
+                acabar_mover(e, true);
+            }
+            0
+        }
+        // Algo le quito el raton a medio camino: se puede volver a coger.
+        WM_CAPTURECHANGED => {
+            if let Some(v) = estado().and_then(|e| e.moviendo.as_mut()) {
+                (v.agarre, v.desde) = (None, GetTickCount64());
+            }
+            0
+        }
+        WM_HOTKEY => {
+            match wp {
+                1 => aplicar(Accion::Alt(config::MIRADOR)),
+                2 => {
+                    // Junto a su icono si se ve; si no, en la esquina de la bandeja.
+                    let x = bandeja::rect_sonido(h).map_or(GetSystemMetrics(0), |r| (r.left + r.right) / 2);
+                    alternar_mezclador(Some(x));
+                }
+                3 => {
+                    let Some(c) = estado().map(|e| e.cfg) else { return 0 };
+                    let ahora = c.perfiles.iter().position(|p| *p == Some(c.perfil()));
+                    let sig = (1..=config::PERFILES).map(|k| (ahora.unwrap_or(config::PERFILES - 1) + k) % config::PERFILES).find(|i| c.perfiles[*i].is_some());
+                    if let Some(i) = sig.filter(|i| Some(*i) != ahora) {
+                        aplicar(Accion::UsarPerfil(i as u8));
+                    }
+                }
+                _ => {}
+            }
+            0
+        }
         WM_TIMER if wp == RELOJ_SONIDO => {
             KillTimer(h, RELOJ_SONIDO);
             if let Some(e) = estado() {
@@ -923,7 +1290,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         bandeja::CALLBACK => {
             match (lp as u32) & 0xFFFF {
-                WM_LBUTTONUP if wp as u32 == bandeja::SONIDO => alternar_mezclador(),
+                WM_LBUTTONUP if wp as u32 == bandeja::SONIDO => alternar_mezclador(None),
                 WM_MBUTTONUP if wp as u32 == bandeja::SONIDO => {
                     if let Some(v) = estado().and_then(|e| e.volumen.as_ref()) {
                         v.alternar_mudo();
@@ -938,6 +1305,10 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
                     }
                 }
                 WM_LBUTTONUP => alternar_flyout(),
+                bandeja::CLIC_AVISO => {
+                    abrir_gestion();
+                    aplicar(Accion::Pagina(gestion::P_AVISOS));
+                }
                 WM_RBUTTONUP => menu_contextual(wp as u32 == bandeja::SONIDO),
                 _ => {}
             }
@@ -972,11 +1343,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         WM_DISPLAYCHANGE => {
             // Cambio de resolucion o de monitores (tambien lo provoca un juego al cambiar la resolucion): recolocar el panel.
             if let Some(e) = estado() {
-                e.pos = posicion_panel(e.pintor.ancho, e.esc);
-                e.rect = RECT { left: e.pos.x, top: e.pos.y, right: e.pos.x + e.pintor.ancho, bottom: e.pos.y + e.pintor.alto };
-                if IsWindowVisible(e.hwnd) != 0 {
-                    presentar(e);
-                }
+                acabar_mover(e, false);
+                colocar_panel(e);
                 recolocar_ventanas(e);
             }
             0
@@ -985,6 +1353,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             barra::restaurar();
             if let Some(e) = estado() {
                 e.islas = None;
+                e.filo = None;
                 e.oculta = None;
             }
             recorte::restaurar();
@@ -1019,11 +1388,62 @@ unsafe extern "system" fn proc_borde(h: HWND, m: u32, wp: usize, lp: isize) -> i
     }
 }
 
+/// Controles de la gestion, el desplegable y el mezclador, para los lectores de pantalla.
+static CONTROLES: accesible::Fuente = accesible::Fuente { leer: leer_controles, hacer: usar_control };
+
+unsafe fn leer_controles(h: HWND) -> Option<(String, Vec<accesible::Item>)> {
+    let e = estado()?;
+    if let Some(m) = e.mezclador.as_ref().filter(|m| m.hwnd == h) {
+        return Some(m.accesible());
+    }
+    let v = [e.gestion.as_ref(), e.flyout.as_ref()].into_iter().flatten().find(|v| v.hwnd == h)?;
+    let (cfg, ctx, ..) = v.clave.as_ref()?;
+    let (x, y) = posicion(h);
+    let con_foco = gestion::foco(v.teclado, v.hover);
+    let items = v.zonas.iter().map(|z| {
+        let (nombre, tipo) = gestion::describir(z.a, cfg, ctx);
+        accesible::Item { id: gestion::numero(z.a), nombre, tipo, lugar: [x as f64 + z.x * v.esc, y as f64 + z.y * v.esc, z.w * v.esc, z.h * v.esc], foco: con_foco == Some(z.a) }
+    });
+    let nombre = if v.gestion { format!("Ascua: {}", gestion::describir(Accion::Pagina(ctx.pagina), cfg, ctx).0) } else { "Ascua".to_string() };
+    Some((nombre, items.collect()))
+}
+
+unsafe fn usar_control(h: HWND, id: i32, o: accesible::Orden) {
+    let Some(e) = estado() else { return };
+    if let Some(m) = e.mezclador.as_mut().filter(|m| m.hwnd == h) {
+        if m.hacer(id, o) == mezclador::Pide::Dispositivos {
+            m.ocultar();
+            abrir("ms-settings:sound");
+        }
+        return;
+    }
+    let es_gestion = e.gestion.as_ref().map_or(false, |v| v.hwnd == h);
+    let Some(v) = (if es_gestion { e.gestion.as_mut() } else { e.flyout.as_mut().filter(|v| v.hwnd == h) }) else { return };
+    let Some(a) = v.zonas.iter().map(|z| z.a).find(|a| gestion::numero(*a) == id) else { return };
+    if o == accesible::Orden::Enfocar {
+        (v.hover, v.teclado) = (Some(a), true);
+        pintar_gui(e, es_gestion);
+        accesible::foco(h, id, &CONTROLES);
+    } else {
+        aplicar(a);
+    }
+}
+
 /// Procedimiento comun del desplegable y la ventana de gestion.
 unsafe extern "system" fn proc_gui(h: HWND, m: u32, wp: usize, lp: isize) -> isize {
+    match m {
+        WM_GETOBJECT => return accesible::responder(h, wp, lp, &CONTROLES).unwrap_or_else(|| DefWindowProcW(h, m, wp, lp)),
+        WM_DESTROY => accesible::olvidar(h),
+        _ => {}
+    }
     let Some(e) = estado() else { return DefWindowProcW(h, m, wp, lp) };
     if let Some(v) = e.mezclador.as_mut().filter(|v| v.hwnd == h) {
-        match v.mensaje(m, wp, lp) {
+        let (antes, pide) = (v.enfocado(), v.mensaje(m, wp, lp));
+        if let Some(id) = v.enfocado().filter(|_| m == WM_KEYDOWN) {
+            if antes == Some(id) { accesible::cambio(h, id, &CONTROLES) } else { accesible::foco(h, id, &CONTROLES) }
+        }
+        let Some(v) = estado().and_then(|e| e.mezclador.as_mut()) else { return 0 };
+        match pide {
             None => return DefWindowProcW(h, m, wp, lp),
             Some(mezclador::Pide::Nada) => {}
             Some(mezclador::Pide::Cerrar) => v.ocultar(),
@@ -1124,7 +1544,9 @@ unsafe extern "system" fn proc_gui(h: HWND, m: u32, wp: usize, lp: isize) -> isi
         WM_KEYDOWN => {
             match wp {
                 VK_ESCAPE => {
-                    if es_flyout {
+                    if e.moviendo.is_some() {
+                        acabar_mover(e, false);
+                    } else if es_flyout {
                         ocultar_flyout(e);
                     } else {
                         ShowWindow(h, SW_HIDE);
@@ -1173,9 +1595,15 @@ unsafe extern "system" fn proc_gui(h: HWND, m: u32, wp: usize, lp: isize) -> isi
                     let enfocado = if es_gestion { e.gestion.as_ref() } else { e.flyout.as_ref() }.and_then(|v| gestion::foco(v.teclado, v.hover));
                     if let Some(a) = enfocado {
                         aplicar(a);
+                        accesible::cambio(h, gestion::numero(a), &CONTROLES);
                     }
                 }
                 _ => {}
+            }
+            if matches!(wp, VK_LEFT | VK_UP | VK_RIGHT | VK_DOWN | VK_TAB) {
+                if let Some(a) = if es_gestion { e.gestion.as_ref() } else { e.flyout.as_ref() }.and_then(|v| v.hover) {
+                    accesible::foco(h, gestion::numero(a), &CONTROLES);
+                }
             }
             0
         }
@@ -1264,12 +1692,14 @@ fn main() {
             return;
         }
         recorte::recuperar();
+        barra::opaca();
         let cfg = config::leer();
         idioma::elegir(cfg.idioma);
         tema::elegir(cfg.tema);
         tema::refrescar();
-        let pintor = ui::Pintor::nuevo(escala, cfg.secciones());
-        let pos = posicion_panel(pintor.ancho, escala);
+        let (discos, bateria) = (datos::discos().len().max(1), datos::bateria().is_some());
+        let (forma, esc_panel, pos) = medidas(&cfg, discos, bateria, escala);
+        let pintor = ui::Pintor::nuevo(esc_panel, forma);
         let rect = RECT { left: pos.x, top: pos.y, right: pos.x + pintor.ancho, bottom: pos.y + pintor.alto };
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
@@ -1324,11 +1754,25 @@ fn main() {
             flyout: None,
             gestion: None,
             islas: None,
+            filo: None,
             oculta: None,
             guardia: Default::default(),
             msg_shell: RegisterWindowMessageW(w("SHELLHOOK").as_ptr()),
             rafaga: 0,
+            historia: Default::default(),
+            discos,
+            bateria,
+            moviendo: None,
+            confirmar: None,
+            calor: Default::default(),
+            calor_ms: 0,
+            disco_ms: 0,
+            atajos: false,
+            ocupados: 0,
         });
+        if let Some(e) = estado() {
+            ajustar_atajos(e);
+        }
         if cfg.v[config::MIRADOR] {
             // Primer cuadro inmediato para que el panel aparezca ya dibujado.
             if let Some(e) = estado() {
@@ -1380,7 +1824,7 @@ mod pruebas {
         };
         unsafe {
             let sec = [true; 6];
-            let mut p = ui::Pintor::nuevo(1.0, sec);
+            let mut p = ui::Pintor::nuevo(1.0, ui::Forma::de(sec));
             let mut l = datos::Lector::nuevo().unwrap();
             l.cebar(sec);
             std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1411,7 +1855,7 @@ mod pruebas {
                 for (i, h) in m.hilos.iter_mut().enumerate() {
                     *h = (k + i as f64 * 9.0) % 100.0;
                 }
-                p.render(&m, &ui::Vista { hora: "10:00", fecha: "x", activo: "x", cpu_nombre: "x" });
+                p.render(&m, &ui::Vista { hora: "10:00", fecha: "x", activo: "x", cpu_nombre: "x", ..Default::default() });
             });
         }
     }

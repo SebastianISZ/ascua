@@ -4,6 +4,73 @@
 use crate::win::*;
 use std::collections::HashMap;
 
+/// Una unidad de disco del equipo.
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Disco {
+    pub letra: char,
+    pub usado: u64,
+    pub total: u64,
+    pub temp: f64,        // 0 si no hay dato
+    pub vida: Option<u8>, // vida restante segun su registro SMART (NVMe)
+}
+
+impl Disco {
+    pub fn lleno(&self) -> f64 {
+        if self.total > 0 { self.usado as f64 / self.total as f64 * 100.0 } else { 0.0 }
+    }
+
+    /// Lee el espacio; false si la unidad no responde (cifrada y cerrada, o recien quitada).
+    fn medir(&mut self) -> bool {
+        let (mut mio, mut total, mut libre) = (0u64, 0u64, 0u64);
+        let bien = unsafe { GetDiskFreeSpaceExW(w(&format!("{}:\\", self.letra)).as_ptr(), &mut mio, &mut total, &mut libre) } != 0 && total > 0;
+        if bien {
+            (self.total, self.usado) = (total, total.saturating_sub(libre)); // con cuotas, `total` puede ser menor que `libre`
+        }
+        bien
+    }
+}
+
+/// Mas de estos no caben en el Mirador.
+const MAX_DISCOS: usize = 6;
+
+/// Discos fijos del equipo con su espacio, por orden de letra. No cuenta memorias USB, unidades de red ni lectores.
+pub fn discos() -> Vec<Disco> {
+    let m = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| m >> i & 1 == 1)
+        .map(|i| (b'A' + i) as char)
+        .filter(|l| unsafe { GetDriveTypeW(w(&format!("{l}:\\")).as_ptr()) } == 3)
+        .filter_map(|letra| {
+            let mut d = Disco { letra, ..Default::default() };
+            d.medir().then_some(d)
+        })
+        .take(MAX_DISCOS)
+        .collect()
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
+pub struct Bateria {
+    pub pct: u8,
+    pub enchufada: bool,
+    /// Minutos que quedan segun Windows; None mientras lo calcula o enchufada.
+    pub minutos: Option<u32>,
+}
+
+fn de_estado(e: &SYSTEM_POWER_STATUS) -> Option<Bateria> {
+    // 128: sin bateria; 255: Windows no lo sabe.
+    if e.marcas & 128 != 0 || e.porcentaje > 100 {
+        return None;
+    }
+    let enchufada = e.corriente == 1;
+    Some(Bateria { pct: e.porcentaje, enchufada, minutos: (!enchufada && e.segundos != u32::MAX).then_some(e.segundos / 60) })
+}
+
+/// None en un equipo sin bateria.
+pub fn bateria() -> Option<Bateria> {
+    let mut e = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut e) } == 0 { None } else { de_estado(&e) }
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct Muestra {
     pub cpu_total: f64,        // % Processor Utility (el mismo criterio del Administrador de tareas)
@@ -11,8 +78,8 @@ pub struct Muestra {
     pub hilos: Vec<f64>,       // uso por procesador logico
     pub mem_usada: u64,
     pub mem_total: u64,
-    pub disco_usado: u64,
-    pub disco_total: u64,
+    pub discos: Vec<Disco>,
+    pub bateria: Option<Bateria>,
     pub disco_lectura: f64,    // bytes/s
     pub disco_escritura: f64,  // bytes/s
     pub red_baja: f64,         // bytes/s
@@ -23,8 +90,6 @@ pub struct Muestra {
     pub cpu_mhz: f64,          // frecuencia real media (contador Actual Frequency); 0 si no hay dato
     pub cpu_w: f64,            // potencia del paquete del procesador en vatios (RAPL via Energy Meter); 0 si no hay dato
     pub gpu_temp: f64,         // temperatura de la GPU en grados (D3DKMT, sin controladores propios); 0 si no hay dato
-    pub disco_temp: f64,       // temperatura del disco del sistema; 0 si no hay dato
-    pub disco_vida: Option<u8>, // vida restante del disco segun su registro SMART (NVMe)
     pub cpu_temp: f64,         // Tctl (placa o HWiNFO); si no, media de nucleos de AMD; 0 si no hay dato
     pub cpu_temp_media: bool,  // true cuando `cpu_temp` es la media de nucleos y no la Tctl
     pub cpu_rpm: f64,          // ventilador del procesador (placa o HWiNFO); 0 si no hay dato
@@ -159,11 +224,10 @@ pub struct Lector {
     procesos: crate::procesos::Procesos,
     prox_proc: u64,
     nucleos: f64,
-    ruta_disco: Vec<u16>,
+    discos: Vec<Disco>,
     tic: u64,
     ult_gpu: (f64, f64),
     ult_temp: f64,
-    ult_salud: crate::disco::Salud,
     prox_salud: u64,
     ult_extra: crate::hwinfo::Extra,
     amd: Option<Option<crate::amd::Amd>>,
@@ -205,11 +269,10 @@ impl Lector {
                 procesos: Default::default(),
                 prox_proc: 0,
                 nucleos: std::thread::available_parallelism().map(|n| n.get() as f64).unwrap_or(1.0),
-                ruta_disco: w("C:\\"),
+                discos: Vec::new(),
                 tic: 0,
                 ult_gpu: (0.0, 0.0),
                 ult_temp: 0.0,
-                ult_salud: Default::default(),
                 prox_salud: 0,
                 ult_extra: Default::default(),
                 amd: None,
@@ -317,10 +380,7 @@ impl Lector {
                 m.gpu_suma = motores.iter().map(|x| x.1).sum();
                 m.gpu = motor_mas_cargado(&motores);
                 self.ult_gpu = (m.gpu, m.gpu_suma);
-                // Con una sola grafica AMD integrada se usa su sensor de borde (el que muestra HWiNFO).
-                let (temp, graficas) = gpu_temperatura();
-                let borde = if graficas <= 1 { self.amd.get_or_insert_with(crate::amd::Amd::abrir).as_ref().map_or(0.0, |a| a.grafica()) } else { 0.0 };
-                self.ult_temp = if borde > 0.0 { borde } else { temp };
+                self.ult_temp = self.grados_gpu();
                 m.gpu_temp = self.ult_temp;
             } else if uso[Q_GPU] {
                 (m.gpu, m.gpu_suma) = self.ult_gpu;
@@ -352,38 +412,56 @@ impl Lector {
                     m.mem_usada = ms.ullTotalPhys.saturating_sub(ms.ullAvailPhys);
                 }
             }
-            // Temperatura y ventilador del procesador, por orden: la placa (ayudante propio), HWiNFO si esta abierto y,
-            // solo para la temperatura, la media de nucleos que da el controlador de AMD.
             if sec[0] {
-                let placa = crate::placa::leer();
-                if placa.cpu_temp > 0.0 {
-                    (m.cpu_temp, m.cpu_rpm) = (placa.cpu_temp, placa.cpu_rpm);
-                } else {
-                    if self.tic % 2 == 1 {
-                        self.ult_extra = crate::hwinfo::leer().map(|v| crate::hwinfo::resumen(&v)).unwrap_or_default();
-                    }
-                    (m.cpu_temp, m.cpu_rpm) = (self.ult_extra.cpu_temp, self.ult_extra.cpu_rpm);
-                }
-                if m.cpu_temp <= 0.0 {
-                    m.cpu_temp = self.amd.get_or_insert_with(crate::amd::Amd::abrir).as_ref().map_or(0.0, |a| a.temperatura());
-                    m.cpu_temp_media = m.cpu_temp > 0.0;
-                }
+                (m.cpu_temp, m.cpu_rpm, m.cpu_temp_media) = self.grados_cpu(self.tic % 2 == 1);
             }
             if sec[3] {
-                // La salud del disco cambia despacio: una consulta cada 30 lecturas (y al instante al activar la seccion).
+                // Que discos hay y su salud cambian despacio: una consulta cada 30 lecturas (y al instante al activar la seccion).
                 if self.tic >= self.prox_salud {
-                    self.ult_salud = crate::disco::leer();
+                    self.discos = discos();
+                    for d in &mut self.discos {
+                        let s = crate::disco::leer(d.letra);
+                        (d.temp, d.vida) = (s.temp, s.vida);
+                    }
                     self.prox_salud = self.tic + 30;
+                } else if let Some(d) = self.discos.first_mut() {
+                    d.medir(); // el del sistema, siempre al dia; los demas, con la vuelta larga
                 }
-                (m.disco_temp, m.disco_vida) = (self.ult_salud.temp, self.ult_salud.vida);
-                let (mut libre_usuario, mut total, mut libre) = (0u64, 0u64, 0u64);
-                if GetDiskFreeSpaceExW(self.ruta_disco.as_ptr(), &mut libre_usuario, &mut total, &mut libre) != 0 {
-                    m.disco_total = total;
-                    m.disco_usado = total.saturating_sub(libre); // con cuotas, `total` es el del usuario y puede ser menor que `libre`
-                }
+                m.discos = self.discos.clone();
             }
         }
+        m.bateria = bateria();
         m
+    }
+
+    /// Grados y ventilador del procesador, por orden: la placa (ayudante propio), HWiNFO si esta abierto y, solo para la
+    /// temperatura, la media de nucleos que da el controlador de AMD (entonces el tercer valor es true). 0 si no hay dato.
+    fn grados_cpu(&mut self, releer: bool) -> (f64, f64, bool) {
+        let placa = crate::placa::leer();
+        if placa.cpu_temp > 0.0 {
+            return (placa.cpu_temp, placa.cpu_rpm, false);
+        }
+        if releer {
+            self.ult_extra = crate::hwinfo::leer().map(|v| crate::hwinfo::resumen(&v)).unwrap_or_default();
+        }
+        if self.ult_extra.cpu_temp > 0.0 {
+            return (self.ult_extra.cpu_temp, self.ult_extra.cpu_rpm, false);
+        }
+        let t = self.amd.get_or_insert_with(crate::amd::Amd::abrir).as_ref().map_or(0.0, |a| a.temperatura());
+        (t, self.ult_extra.cpu_rpm, t > 0.0)
+    }
+
+    /// Con una sola grafica AMD integrada se usa su sensor de borde (el que muestra HWiNFO).
+    fn grados_gpu(&mut self) -> f64 {
+        let (temp, graficas) = gpu_temperatura();
+        let borde = if graficas <= 1 { self.amd.get_or_insert_with(crate::amd::Amd::abrir).as_ref().map_or(0.0, |a| a.grafica()) } else { 0.0 };
+        if borde > 0.0 { borde } else { temp }
+    }
+
+    /// Grados del procesador y de la grafica para los avisos, se vea o no el Mirador; 0 si no hay dato.
+    #[allow(dead_code)] // solo ascua.exe
+    pub fn grados(&mut self) -> (f64, f64) {
+        (self.grados_cpu(true).0, self.grados_gpu())
     }
 }
 
@@ -400,6 +478,25 @@ impl Drop for Lector {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn la_bateria_solo_aparece_si_existe() {
+        let e = |corriente, marcas, porcentaje, segundos| de_estado(&SYSTEM_POWER_STATUS { corriente, marcas, porcentaje, segundos, ..Default::default() });
+        assert_eq!(e(1, 128, 255, u32::MAX), None);
+        assert_eq!(e(1, 255, 255, u32::MAX), None);
+        assert_eq!(e(0, 0, 68, 9600), Some(Bateria { pct: 68, enchufada: false, minutos: Some(160) }));
+        assert_eq!(e(0, 0, 68, u32::MAX), Some(Bateria { pct: 68, enchufada: false, minutos: None }));
+        assert_eq!(e(1, 8, 40, 100), Some(Bateria { pct: 40, enchufada: true, minutos: None }));
+    }
+
+    #[test]
+    fn estan_los_discos_de_este_equipo() {
+        let v = discos();
+        assert!(!v.is_empty() && v.len() <= MAX_DISCOS && v.iter().any(|d| d.letra == 'C'));
+        assert!(v.iter().all(|d| d.total > 0 && d.usado <= d.total && (0.0..=100.0).contains(&d.lleno())));
+        assert!(!Disco { letra: '?', ..Default::default() }.medir());
+        assert_eq!(Disco::default().lleno(), 0.0);
+    }
 
     /// Diagnostico: cuanto tarda cada lectura. `cargo test --release -- --ignored --nocapture coste`
     #[test]
@@ -461,7 +558,7 @@ mod pruebas {
             let _ = a.as_ref().map(|a| a.temperatura());
         });
         medir("salud disco", &mut || {
-            let _ = crate::disco::leer();
+            let _ = crate::disco::leer('C');
         });
     }
 

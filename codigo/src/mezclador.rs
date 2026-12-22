@@ -3,6 +3,7 @@
 //! Abierto relee el sonido dos veces por segundo y solo repinta si algo cambio; mientras algo suena, una franja clara se
 //! mueve dentro de su barra (solo se tocan esos pixeles). Cerrado no existe.
 
+use crate::accesible::{Item, Orden, Tipo};
 use crate::audio::Audio;
 use crate::cristal::Cristal;
 use crate::lienzo::*;
@@ -277,6 +278,48 @@ impl Mezclador {
         UpdateLayeredWindow(self.hwnd, null_mut(), &mut pos, &mut tam, l.dc(), &mut origen, 0, &mut mezcla, ULW_ALPHA);
     }
 
+    /// Controles para un lector de pantalla: volumen y silencio de cada fila, y Dispositivos.
+    pub unsafe fn accesible(&self) -> (String, Vec<Item>) {
+        let t = crate::idioma::t;
+        let (mut r, s) = (RECT::default(), self.esc);
+        GetWindowRect(self.hwnd, &mut r);
+        let sitio = |x: f64, y: f64, w: f64, h: f64| [r.left as f64 + x * s, r.top as f64 + y * s, w * s, h * s];
+        let mut v = Vec::new();
+        for i in 0..=self.filas() {
+            let Some((vol, mudo)) = self.audio.estado(i) else { continue };
+            let nombre = if i == 0 { t("Volumen general") } else { t(&self.audio.canales[i - 1].nombre) };
+            let (x, w, y) = linea(i);
+            v.push(Item { id: id_de(Control::Nivel(i)), nombre: nombre.to_string(), tipo: Tipo::Nivel((vol as f64 * 100.0).round()), lugar: sitio(x - 8.0, y - 14.0, w + 16.0, 28.0), foco: self.foco == Some(Control::Nivel(i)) });
+            let (x, y, lado) = if i == 0 { (28.0, 66.0, 40.0) } else { (308.0, y - 28.0, 36.0) };
+            v.push(Item { id: id_de(Control::Mudo(i)), nombre: format!("{}: {nombre}", t("Silenciar")), tipo: Tipo::Interruptor(mudo), lugar: sitio(x, y, lado, lado), foco: false });
+        }
+        v.push(Item { id: id_de(Control::Dispositivos), nombre: t("Dispositivos de sonido").to_string(), tipo: Tipo::Boton, lugar: sitio(222.0, 12.0, 122.0, 32.0), foco: self.foco == Some(Control::Dispositivos) });
+        (t("Mezclador de sonido").to_string(), v)
+    }
+
+    /// Lo que pide un lector de pantalla.
+    pub unsafe fn hacer(&mut self, id: i32, o: Orden) -> Pide {
+        let Some(c) = (0..=self.filas()).flat_map(|i| [Control::Nivel(i), Control::Mudo(i)]).chain([Control::Dispositivos]).find(|c| id_de(*c) == id) else { return Pide::Nada };
+        let pide = match (o, c) {
+            (Orden::Poner(v), Control::Nivel(i)) => {
+                self.audio.poner_volumen(i, v as f32 / 100.0);
+                Pide::Nada
+            }
+            (Orden::Enfocar, _) => {
+                self.foco = Some(c);
+                Pide::Nada
+            }
+            (Orden::Pulsar, _) => self.activar(c),
+            _ => Pide::Nada,
+        };
+        self.dibujar();
+        pide
+    }
+
+    pub fn enfocado(&self) -> Option<i32> {
+        self.foco.map(id_de)
+    }
+
     fn mover(&mut self, i: usize, d: f32) {
         if let Some((v, _)) = self.audio.estado(i) {
             self.audio.poner_volumen(i, ((v + d) * 100.0).round() / 100.0);
@@ -383,6 +426,14 @@ impl Drop for Mezclador {
         unsafe {
             DestroyWindow(self.hwnd);
         }
+    }
+}
+
+fn id_de(c: Control) -> i32 {
+    match c {
+        Control::Dispositivos => 1,
+        Control::Nivel(i) => i as i32 * 2 + 2,
+        Control::Mudo(i) => i as i32 * 2 + 3,
     }
 }
 

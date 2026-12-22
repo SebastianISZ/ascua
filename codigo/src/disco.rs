@@ -13,6 +13,7 @@ extern "system" {
     fn CreateFileW(n: *const u16, acceso: u32, comparte: u32, seg: *const c_void, modo: u32, atrib: u32, plantilla: *mut c_void) -> *mut c_void;
     fn DeviceIoControl(h: *mut c_void, codigo: u32, ent: *const u8, tam_ent: u32, sal: *mut u8, tam_sal: u32, devuelto: *mut u32, solapado: *mut c_void) -> i32;
     fn CloseHandle(h: *mut c_void) -> i32;
+    fn GetDevicePowerState(h: *mut c_void, encendido: *mut i32) -> i32;
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
@@ -54,12 +55,17 @@ unsafe fn consultar(h: *mut c_void, ent: &[u8], sal: &mut [u8]) -> Option<usize>
     (ok != 0).then_some((n as usize).min(sal.len()))
 }
 
-/// Salud del volumen C:. Sin acceso de lectura al disco: solo se abre para preguntar sus propiedades.
-pub fn leer() -> Salud {
-    let ruta: Vec<u16> = "\\\\.\\C:".encode_utf16().chain(std::iter::once(0)).collect();
+/// Salud del disco donde esta la unidad `letra`. Un disco dormido no se despierta por esto. Sin acceso de lectura al disco: solo se abre para preguntar sus propiedades.
+pub fn leer(letra: char) -> Salud {
+    let ruta: Vec<u16> = format!("\\\\.\\{letra}:").encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         let h = CreateFileW(ruta.as_ptr(), 0, 3, std::ptr::null(), 3, 0, std::ptr::null_mut());
         if h as isize == -1 {
+            return Salud::default();
+        }
+        let mut encendido = 1;
+        if GetDevicePowerState(h, &mut encendido) != 0 && encendido == 0 {
+            CloseHandle(h);
             return Salud::default();
         }
         let mut ent = [0u8; 8 + 40 + REGISTRO];

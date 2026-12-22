@@ -36,16 +36,16 @@ fn main() {
         n += 1;
         let hilos: Vec<String> = m.hilos.iter().map(|h| format!("{:.0}", h)).collect();
         let procs: Vec<String> = m.procesos.iter().map(|(n, v)| format!("{n} {v:.1}")).collect();
+        let discos: Vec<String> = m.discos.iter().map(|d| format!("{}: {:.0}/{:.0} GB ({:.0} %) {:.0} C vida {:?}", d.letra, d.usado as f64 / gb, d.total as f64 / gb, d.lleno(), d.temp, d.vida)).collect();
         let escrito = writeln!(
             std::io::stdout(),
-            "[{n:>3}] CPU utility {:.1}% | time {:.1}% | hilos [{}] | RAM {:.1}/{:.1} GB | C: {:.0}/{:.0} GB | disco L {:.2} E {:.2} MB/s | red v {:.2} ^ {:.2} MB/s | GPU max {:.1}% suma {:.1}% | {:.0} MHz {:.1} W GPU {:.1} C | CPU {:.1} C {:.0} RPM | disco {:.0} C vida {:?} | {}",
+            "[{n:>3}] CPU utility {:.1}% | time {:.1}% | hilos [{}] | RAM {:.1}/{:.1} GB | {} | disco L {:.2} E {:.2} MB/s | red v {:.2} ^ {:.2} MB/s | GPU max {:.1}% suma {:.1}% | {:.0} MHz {:.1} W GPU {:.1} C | CPU {:.1} C {:.0} RPM | {}",
             m.cpu_total,
             m.cpu_tiempo,
             hilos.join(" "),
             m.mem_usada as f64 / gb,
             m.mem_total as f64 / gb,
-            m.disco_usado as f64 / gb,
-            m.disco_total as f64 / gb,
+            discos.join(", "),
             m.disco_lectura / 1048576.0,
             m.disco_escritura / 1048576.0,
             m.red_baja / 1048576.0,
@@ -57,8 +57,6 @@ fn main() {
             m.gpu_temp,
             m.cpu_temp,
             m.cpu_rpm,
-            m.disco_temp,
-            m.disco_vida,
             procs.join(", ")
         );
         if escrito.is_err() {

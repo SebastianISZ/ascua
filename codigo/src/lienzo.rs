@@ -613,7 +613,7 @@ mod pruebas {
     #[test]
     fn los_iconos_cargan_dentro_de_su_caja() {
         let ic = formas_iconos();
-        assert_eq!(ic.len(), 19);
+        assert_eq!(ic.len(), 24);
         for capas in ic {
             assert!(!capas.is_empty());
             for (opacidad, contornos) in capas {
@@ -636,8 +636,8 @@ mod pruebas {
             for f in [F_REG14, F_SEMI26] {
                 l.texto(0.0, 0.0, "Ascua", f, 0, false);
             }
-            let mut p = crate::ui::Pintor::nuevo(1.0, [true; 6]);
-            p.render(&Default::default(), &crate::ui::Vista { hora: "10:00", fecha: "x", activo: "x", cpu_nombre: "x" });
+            let mut p = crate::ui::Pintor::nuevo(1.0, crate::ui::Forma::de([true; 6]));
+            p.render(&Default::default(), &crate::ui::Vista { hora: "10:00", fecha: "x", activo: "x", cpu_nombre: "x", ..Default::default() });
         };
         usar();
         let antes = objetos();

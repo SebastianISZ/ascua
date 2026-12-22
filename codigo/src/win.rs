@@ -40,6 +40,9 @@ pub const TA_LEFT: u32 = 0;
 pub const TA_RIGHT: u32 = 2;
 pub const WM_NULL: u32 = 0;
 pub const WM_APP: u32 = 0x8000;
+pub const WM_SETCURSOR: u32 = 0x20;
+pub const WM_GETOBJECT: u32 = 0x3D;
+pub const WM_HOTKEY: u32 = 0x312;
 pub const WM_LBUTTONUP: u32 = 0x202;
 pub const WM_MBUTTONUP: u32 = 0x208;
 pub const WM_INPUT: u32 = 0xFF;
@@ -59,6 +62,7 @@ pub const NIF_MESSAGE: u32 = 1;
 pub const NIF_ICON: u32 = 2;
 pub const NIF_TIP: u32 = 4;
 pub const RGN_DIFF: i32 = 4;
+pub const SRCCOPY: u32 = 0x00CC0020;
 pub const RGN_OR: i32 = 2;
 pub const RGN_AND: i32 = 1;
 pub const WM_MOUSEWHEEL: u32 = 0x20A;
@@ -381,6 +385,25 @@ pub struct SHELLEXECUTEINFOW {
     pub hProcess: HANDLE,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct SYSTEM_POWER_STATUS {
+    pub corriente: u8,
+    pub marcas: u8,
+    pub porcentaje: u8,
+    pub ahorro: u8,
+    pub segundos: u32,
+    pub segundos_llena: u32,
+}
+
+#[repr(C)]
+pub struct MONITORINFO {
+    pub cbSize: u32,
+    pub rcMonitor: RECT,
+    pub rcWork: RECT,
+    pub dwFlags: u32,
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetCurrentProcess() -> HANDLE;
@@ -419,6 +442,8 @@ extern "system" {
     pub fn LockResource(r: HANDLE) -> *mut c_void;
     pub fn SizeofResource(modulo: HANDLE, r: HANDLE) -> u32;
     pub fn GetDriveTypeW(raiz: *const u16) -> u32;
+    pub fn GetLogicalDrives() -> u32;
+    pub fn GetSystemPowerStatus(e: *mut SYSTEM_POWER_STATUS) -> BOOL;
     pub fn GetVolumeInformationW(raiz: *const u16, nombre: *mut u16, n: u32, serie: *mut u32, largo: *mut u32, marcas: *mut u32, sistema: *mut u16, m: u32) -> BOOL;
     pub fn CreateDirectoryW(ruta: *const u16, permisos: *const SECURITY_ATTRIBUTES) -> BOOL;
     pub fn MoveFileExW(de: *const u16, a: *const u16, flags: u32) -> BOOL;
@@ -526,6 +551,12 @@ api! { "user32.dll";
     fn IsIconic(h: HWND) -> BOOL;
     fn GetWindowRect(h: HWND, r: *mut RECT) -> BOOL;
     fn GetWindowLongW(h: HWND, indice: i32) -> i32;
+    fn SetWindowLongW(h: HWND, indice: i32, valor: i32) -> i32;
+    fn SetCursor(c: HANDLE) -> HANDLE;
+    fn RegisterHotKey(h: HWND, id: i32, teclas: u32, letra: u32) -> BOOL;
+    fn UnregisterHotKey(h: HWND, id: i32) -> BOOL;
+    fn MonitorFromPoint(p: POINT, si_no: u32) -> HANDLE;
+    fn GetMonitorInfoW(m: HANDLE, info: *mut MONITORINFO) -> BOOL;
     fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> BOOL;
     fn SendMessageW(h: HWND, m: u32, w: usize, l: isize) -> isize;
     fn SystemParametersInfoW(accion: u32, param: u32, pv: *mut c_void, ini: u32) -> BOOL;
@@ -600,11 +631,28 @@ api! { "gdiplus.dll";
 }
 
 api! { "ole32.dll";
+    fn OleInitialize(res: *mut c_void) -> i32;
+    fn RegisterDragDrop(h: HWND, destino: *mut c_void) -> i32;
+    fn RevokeDragDrop(h: HWND) -> i32;
     fn CoInitializeEx(res: *mut c_void, modo: u32) -> i32;
     fn CoUninitialize() -> ();
     fn CoTaskMemFree(p: *mut c_void) -> ();
     fn PropVariantClear(v: *mut c_void) -> i32;
     fn CoCreateInstance(clase: *const c_void, exterior: *mut c_void, contexto: u32, interfaz: *const c_void, salida: *mut *mut c_void) -> i32;
+}
+
+api! { "oleaut32.dll";
+    fn SysAllocString(t: *const u16) -> *mut u16;
+    fn SafeArrayCreateVector(tipo: u16, desde: i32, n: u32) -> *mut c_void;
+    fn SafeArrayPutElement(lista: *mut c_void, i: *const i32, dato: *const c_void) -> i32;
+}
+
+api! { "uiautomationcore.dll";
+    fn UiaReturnRawElementProvider(h: HWND, w: usize, l: isize, raiz: *mut c_void) -> isize;
+    fn UiaHostProviderFromHwnd(h: HWND, salida: *mut *mut c_void) -> i32;
+    fn UiaRaiseAutomationEvent(quien: *mut c_void, evento: i32) -> i32;
+    fn UiaClientsAreListening() -> BOOL;
+    fn UiaRaiseAutomationPropertyChangedEvent(quien: *mut c_void, propiedad: i32, antes: *const c_void, ahora: *const c_void) -> i32;
 }
 
 api! { "version.dll";

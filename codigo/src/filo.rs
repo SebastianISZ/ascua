@@ -1,0 +1,300 @@
+//! Borde de la barra recortada: una linea fina y continua alrededor de cada bloque, con las curvas suavizadas. Windows solo
+//! recorta una ventana por pixeles enteros y las esquinas quedarian en escalones: el recorte se queda por dentro de la linea y
+//! una ventana en capas, justo debajo de la barra y sin recibir clics, dibuja la linea y lo que falta hasta el recorte.
+
+use crate::win::*;
+use std::ffi::c_void;
+use std::ptr::null_mut;
+
+/// El tono de la barra cambia con lo que haya detras: se vuelve a mirar cada tanto.
+const COLOR_MS: u64 = 2000;
+/// Desde aqui un pixel se da por entero.
+const ENTERO: f64 = 0.98;
+/// La linea: negra sobre barra clara y blanca sobre barra oscura.
+const LINEA: [(u32, f64); 2] = [(0x00_0000, 0.14), (0xFF_FFFF, 0.18)];
+/// Diferencia de color que no merece volver a dibujar.
+const TOLERA: u32 = 5;
+/// Filas que se miran para sacar el color: la media quita el grano del vidrio.
+const FILAS: i32 = 12;
+
+/// Filas de los bloques (pueden salirse de la barra) y radio de sus esquinas.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Caja {
+    pub y0: i32,
+    pub y1: i32,
+    pub radio: f64,
+}
+
+impl Caja {
+    /// Parte (0 a 1) que ocupa la esquina en el pixel que esta a `x` del extremo del bloque y en la fila `y`.
+    fn cobertura(&self, x: i32, y: i32) -> f64 {
+        let (r, x, y) = (self.radio, x as f64 + 0.5, y as f64 + 0.5);
+        let dy = (self.y0 as f64 + r - y).max(y - (self.y1 as f64 - r)).max(0.0);
+        let dx = (r - x).max(0.0);
+        if dx == 0.0 || dy == 0.0 {
+            return 1.0;
+        }
+        (r + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0)
+    }
+
+    /// Pixeles que hay que entrar desde el extremo del bloque para encontrar el primero entero de la fila `y`.
+    fn entrada(&self, y: i32) -> i32 {
+        (0..self.radio.ceil() as i32 + 1).find(|x| self.cobertura(*x, y) >= ENTERO).unwrap_or(0)
+    }
+
+    /// La misma forma por dentro de una linea de `g` px.
+    fn dentro(&self, g: i32) -> Caja {
+        Caja { y0: self.y0 + g, y1: self.y1 - g, radio: (self.radio - g as f64).max(0.0) }
+    }
+
+    /// Rectangulos de los pixeles que pone la propia barra (de `alto` px), de arriba abajo: los enteros por dentro de la linea.
+    pub fn enteros(&self, bloques: &[(i32, i32)], alto: i32, g: i32) -> Vec<RECT> {
+        let (mut v, d) = (Vec::new(), self.dentro(g));
+        let (mut y, fin) = (d.y0.max(0), d.y1.min(alto));
+        while y < fin {
+            let e = d.entrada(y);
+            let abajo = (y + 1..fin).find(|k| d.entrada(*k) != e).unwrap_or(fin);
+            v.extend(bloques.iter().map(|b| RECT { left: b.0 + g + e, top: y, right: b.1 - g - e, bottom: abajo }).filter(|r| r.right > r.left));
+            y = abajo;
+        }
+        v
+    }
+
+    /// Pixeles de un bloque que no pone la barra: (x, y, parte dentro del bloque, parte que es linea).
+    fn contorno(&self, b: (i32, i32), alto: i32, g: i32) -> Vec<(i32, i32, f64, f64)> {
+        let (mut v, d) = (Vec::new(), self.dentro(g));
+        let mitad = (b.1 - b.0 + 1) / 2;
+        for y in self.y0.max(0)..self.y1.min(alto) {
+            let hay = (d.y0..d.y1).contains(&y);
+            let hasta = if hay { (g + d.entrada(y)).min(mitad) } else { mitad };
+            for x in 0..hasta {
+                let fuera = self.cobertura(x, y);
+                let linea = fuera - if hay && x >= g { d.cobertura(x - g, y).min(fuera) } else { 0.0 };
+                if fuera > 0.0 {
+                    v.push((b.0 + x, y, fuera, linea));
+                    if b.1 - 1 - x != b.0 + x {
+                        v.push((b.1 - 1 - x, y, fuera, linea));
+                    }
+                }
+            }
+        }
+        v
+    }
+}
+
+fn canal(c: u32, i: u32) -> f64 {
+    ((c >> i) & 255) as f64
+}
+
+/// Pixel premultiplicado: el color de la barra con opacidad `base` y, encima, la linea con opacidad `l`.
+fn tinta(barra: u32, base: f64, linea: u32, l: f64) -> u32 {
+    let m = |i: u32| ((canal(barra, i) * base * (1.0 - l) + canal(linea, i) * l).round() as u32) << i;
+    (((255.0 * (base * (1.0 - l) + l)).round() as u32) << 24) | m(16) | m(8) | m(0)
+}
+
+fn mezcla(a: u32, b: u32, t: f64) -> u32 {
+    [16, 8, 0].map(|i| ((canal(a, i) * (1.0 - t) + canal(b, i) * t).round() as u32) << i).into_iter().sum()
+}
+
+/// Como tiene que quedar el borde.
+#[derive(Clone, PartialEq)]
+pub struct Trazo {
+    pub caja: Caja,
+    pub bloques: Vec<(i32, i32)>,
+    /// Grosor de la linea en px.
+    pub grosor: i32,
+    /// Opacidad de la barra (255: opaca).
+    pub opacidad: u8,
+    pub oscura: bool,
+}
+
+type Sitio = (i32, i32, i32, i32);
+
+pub struct Filo {
+    hwnd: HWND,
+    puesto: Option<(Sitio, Trazo, Vec<u32>)>,
+    color_ms: u64,
+}
+
+impl Filo {
+    pub unsafe fn nuevo(clase: &[u16], hinst: HANDLE) -> Filo {
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST;
+        let hwnd = CreateWindowExW(ex, clase.as_ptr(), w("Ascua - Filo").as_ptr(), WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), hinst, null_mut());
+        Filo { hwnd, puesto: None, color_ms: 0 }
+    }
+
+    pub unsafe fn ocultar(&mut self) {
+        if self.puesto.take().is_some() {
+            ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    /// Pone el borde alrededor de los bloques de la barra `h`, que ocupa `r`.
+    pub unsafe fn poner(&mut self, h: HWND, r: &RECT, t: Trazo) {
+        if self.hwnd.is_null() || t.bloques.is_empty() {
+            return self.ocultar();
+        }
+        let (sitio, ahora) = ((r.left, r.top, r.right, r.bottom), GetTickCount64());
+        let igual = self.puesto.as_ref().map_or(false, |p| p.0 == sitio && p.1 == t);
+        if !igual || ahora.saturating_sub(self.color_ms) >= COLOR_MS {
+            self.color_ms = ahora;
+            let c = colores(r, &t);
+            let cerca = |v: &[u32]| v.iter().zip(&c).all(|(a, b)| [16, 8, 0].iter().all(|i| ((a >> i) & 255).abs_diff((b >> i) & 255) <= TOLERA));
+            if !(igual && self.puesto.as_ref().map_or(false, |p| cerca(&p.2))) && self.dibujar(sitio, &t, &c) {
+                self.puesto = Some((sitio, t, c));
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        // Justo debajo de la barra: lo que la tape (Inicio, un juego) tapa tambien el borde.
+        if GetWindow(h, GW_HWNDNEXT) != self.hwnd {
+            SetWindowPos(self.hwnd, h, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
+    unsafe fn dibujar(&self, s: Sitio, t: &Trazo, colores: &[u32]) -> bool {
+        let (ancho, alto) = (s.2 - s.0, s.3 - s.1);
+        let dc = CreateCompatibleDC(null_mut());
+        let (bmp, bits) = lienzo(dc, ancho, alto);
+        let mut bien = false;
+        if !bits.is_null() {
+            let antes = SelectObject(dc, bmp);
+            let px = std::slice::from_raw_parts_mut(bits, (ancho * alto) as usize); // nace transparente
+            let (linea, fuerza) = LINEA[t.oscura as usize];
+            for (i, b) in t.bloques.iter().enumerate() {
+                for (x, y, c, l) in t.caja.contorno(*b, alto, t.grosor) {
+                    if (0..ancho).contains(&x) {
+                        let barra = mezcla(colores[i * 2], colores[i * 2 + 1], (x - b.0) as f64 / (b.1 - b.0).max(1) as f64);
+                        px[(y * ancho + x) as usize] = tinta(barra, c * t.opacidad as f64 / 255.0, linea, l * fuerza);
+                    }
+                }
+            }
+            let (mut pos, mut tam, mut origen) = (POINT { x: s.0, y: s.1 }, SIZE { cx: ancho, cy: alto }, POINT { x: 0, y: 0 });
+            let mut mezcla = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA };
+            bien = UpdateLayeredWindow(self.hwnd, null_mut(), &mut pos, &mut tam, dc, &mut origen, 0, &mut mezcla, ULW_ALPHA) != 0;
+            SelectObject(dc, antes);
+            DeleteObject(bmp);
+        }
+        DeleteDC(dc);
+        bien
+    }
+}
+
+impl Drop for Filo {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+unsafe fn lienzo(dc: HDC, ancho: i32, alto: i32) -> (HGDIOBJ, *mut u32) {
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (ancho, -alto);
+    (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount) = (1, 32);
+    let mut bits: *mut c_void = null_mut();
+    let bmp = CreateDIBSection(dc, &info, 0, &mut bits, null_mut(), 0);
+    (bmp, if bmp.is_null() { null_mut() } else { bits as *mut u32 })
+}
+
+/// Color de la barra en los dos extremos de cada bloque, a media altura: junto al borde nunca hay iconos.
+unsafe fn colores(r: &RECT, t: &Trazo) -> Vec<u32> {
+    let (ancho, dc) = (r.right - r.left, CreateCompatibleDC(null_mut()));
+    let (bmp, bits) = lienzo(dc, ancho, FILAS);
+    let mut v = vec![if t.oscura { 0x20_1F24 } else { 0xF3_F3F3 }; t.bloques.len() * 2];
+    if !bits.is_null() {
+        let antes = SelectObject(dc, bmp);
+        let pantalla = GetDC(null_mut());
+        if BitBlt(dc, 0, 0, ancho, FILAS, pantalla, r.left, (r.top + r.bottom - FILAS) / 2, SRCCOPY) != 0 {
+            GdiFlush();
+            v = leer(std::slice::from_raw_parts(bits, (ancho * FILAS) as usize), ancho, t);
+        }
+        ReleaseDC(null_mut(), pantalla);
+        SelectObject(dc, antes);
+        DeleteObject(bmp);
+    }
+    DeleteDC(dc);
+    v
+}
+
+/// Saca el color de `FILAS` filas de pantalla. Si la barra deja ver lo de atras, se le resta lo que se ve justo al lado.
+fn leer(px: &[u32], ancho: i32, t: &Trazo) -> Vec<u32> {
+    let media = |xs: [i32; 2]| {
+        let mut p = Vec::new();
+        for y in 0..FILAS {
+            p.extend(xs.iter().filter(|x| (0..ancho).contains(*x)).filter_map(|x| px.get((y * ancho + x) as usize).copied()));
+        }
+        (!p.is_empty()).then(|| [16, 8, 0].map(|i| p.iter().map(|c| canal(*c, i)).sum::<f64>() / p.len() as f64))
+    };
+    let (a, g) = ((t.opacidad as f64 / 255.0).max(0.1), t.grosor);
+    let ajeno = |x: &i32| !t.bloques.iter().any(|b| (b.0..b.1).contains(x));
+    let color = |dentro: [i32; 2], fuera: [i32; 2]| -> u32 {
+        let c = media(dentro).unwrap_or_default();
+        let detras = if a < 1.0 && fuera.iter().all(ajeno) { media(fuera).unwrap_or(c) } else { c };
+        (0..3).map(|k| (((c[k] - (1.0 - a) * detras[k]) / a).clamp(0.0, 255.0).round() as u32) << (16 - 8 * k)).sum()
+    };
+    t.bloques.iter().flat_map(|b| [color([b.0 + g + 1, b.0 + g + 2], [b.0 - 3, b.0 - 2]), color([b.1 - g - 2, b.1 - g - 3], [b.1 + 1, b.1 + 2])]).collect()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    const ISLA: Caja = Caja { y0: 4, y1: 44, radio: 10.0 };
+
+    #[test]
+    fn el_recorte_y_el_borde_encajan_sin_huecos_ni_pisarse() {
+        for (caja, g) in [(ISLA, 1), (Caja { y0: 4, y1: 44, radio: 20.0 }, 1), (Caja { y0: -20, y1: 44, radio: 10.0 }, 1), (Caja { y0: 5, y1: 55, radio: 12.5 }, 2)] {
+            let (alto, bloques) = (caja.y1 + 4, [(8, 90), (100, 191)]);
+            let mut veces = vec![0; (200 * alto) as usize];
+            for r in caja.enteros(&bloques, alto, g) {
+                for y in r.top..r.bottom {
+                    (r.left..r.right).for_each(|x| veces[(y * 200 + x) as usize] += 1);
+                }
+            }
+            let (mut suma, mut linea) = (veces.iter().sum::<i32>() as f64, 0.0);
+            for b in bloques {
+                for (x, y, c, l) in caja.contorno(b, alto, g) {
+                    assert!(l >= 0.0 && l <= c);
+                    veces[(y * 200 + x) as usize] += 1;
+                    (suma, linea) = (suma + c, linea + l);
+                }
+            }
+            assert!(veces.iter().all(|v| *v <= 1), "{caja:?}");
+            // Entre las dos piezas suman el area exacta del rectangulo redondeado, y la linea la de su contorno.
+            let (r, filas, pi) = (caja.radio, (caja.y1 - caja.y0.max(0)) as f64, std::f64::consts::PI);
+            let abierta = caja.y0 < 0;
+            let esquinas = if abierta { 2.0 } else { 4.0 };
+            let area: f64 = bloques.iter().map(|b| (b.1 - b.0) as f64 * filas - esquinas * r * r * (1.0 - pi / 4.0)).sum();
+            assert!((suma - area).abs() < 4.0, "{caja:?}: {suma} {area}");
+            let g = g as f64;
+            let largo: f64 = bloques.iter().map(|b| (if abierta { 1.0 } else { 2.0 }) * ((b.1 - b.0) as f64 - 2.0 * r) + 2.0 * filas - esquinas * r + esquinas * pi / 2.0 * (r - g / 2.0)).sum();
+            assert!((linea - largo * g).abs() < 6.0, "{caja:?}: linea {linea} {}", largo * g);
+        }
+    }
+
+    #[test]
+    fn la_curva_pasa_poco_a_poco_de_nada_a_todo() {
+        let m = ISLA.contorno((0, 100), 48, 1);
+        assert!(m.iter().any(|p| p.2 < 0.5) && m.iter().filter(|p| p.2 > 0.3 && p.2 < 0.9).count() > 15);
+        assert_eq!((ISLA.entrada(24), ISLA.cobertura(0, 4)), (0, 0.0)); // el lado es recto y la punta queda fuera
+        assert!(m.contains(&(0, 24, 1.0, 1.0)) && m.contains(&(50, 4, 1.0, 1.0)) && !m.iter().any(|p| (p.0, p.1) == (50, 24)));
+        assert_eq!((tinta(0xFF8000, 0.5, 0, 0.0), tinta(0, 1.0, 0xFFFFFF, 0.2)), (0x8080_4000, 0xFF33_3333));
+    }
+
+    #[test]
+    fn el_color_de_la_barra_se_saca_aunque_deje_ver_lo_de_atras() {
+        let (barra, fondo) = (0x20_1F24, 0xE0_6080);
+        for opacidad in [255u8, 178, 128] {
+            let t = Trazo { caja: ISLA, bloques: vec![(10, 60), (80, 140)], grosor: 1, opacidad, oscura: true };
+            let visto = mezcla(fondo, barra, opacidad as f64 / 255.0);
+            let fila: Vec<u32> = (0..150).map(|x| if t.bloques.iter().any(|b| (b.0..b.1).contains(&x)) { visto } else { fondo }).collect();
+            for c in leer(&fila.repeat(FILAS as usize), 150, &t) {
+                assert!([16, 8, 0].iter().all(|i| (canal(c, *i) - canal(barra, *i)).abs() <= 2.0), "{opacidad}: {c:06X}");
+            }
+        }
+        // Un bloque pegado al borde de la pantalla no tiene nada al lado: no falla.
+        let t = Trazo { caja: ISLA, bloques: vec![(0, 20)], grosor: 1, opacidad: 128, oscura: true };
+        assert_eq!(leer(&vec![barra; 20 * FILAS as usize], 20, &t).len(), 2);
+    }
+}

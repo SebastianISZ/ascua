@@ -2,8 +2,10 @@
 //! Oculta no hay relojes en marcha: una ventana invisible de 1 px en el borde de la pantalla avisa cuando llega el raton,
 //! y Windows avisa cuando se abre Inicio o la configuracion rapida. Solo mientras asoma se mira si ya se puede guardar.
 
+use crate::com::{Guid, Obj};
 use crate::recorte::arriba;
 use crate::win::*;
+use std::ffi::c_void;
 use std::ptr::null_mut;
 
 pub const ESPERA_MS: u32 = 80; // en el borde antes de asomar: pasar de largo no la abre
@@ -49,7 +51,43 @@ unsafe fn en_uso(r: &RECT) -> bool {
     FLOTANTES.contains(&clase(GetForegroundWindow()).as_str()) || FLOTANTES.contains(&clase(GetAncestor(WindowFromPoint(p), 2)).as_str())
 }
 
+/// Receptor de archivos arrastrados: no acepta nada, solo cuenta como si el raton hubiera llegado al borde (al arrastrar,
+/// Windows no manda los movimientos del raton). Asi se puede llevar un archivo hasta un programa de la barra oculta.
+#[repr(C)]
+struct Destino {
+    tabla: *const [*const c_void; 7],
+    zona: HWND,
+}
+struct Tabla([*const c_void; 7]);
+unsafe impl Sync for Tabla {}
+static TABLA: Tabla = Tabla([d_preguntar as *const c_void, d_contar as *const c_void, d_contar as *const c_void, d_entrar as *const c_void, d_mover as *const c_void, d_salir as *const c_void, d_entrar as *const c_void]);
+const IID_DESTINO: Guid = Guid(0x122, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+const IID_BASE: Guid = Guid(0, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+
+unsafe extern "system" fn d_preguntar(p: Obj, iid: *const Guid, out: *mut Obj) -> i32 {
+    let si = *iid == IID_DESTINO || *iid == IID_BASE;
+    *out = if si { p } else { null_mut() };
+    if si { 0 } else { 0x8000_4002_u32 as i32 }
+}
+unsafe extern "system" fn d_contar(_: Obj) -> u32 {
+    1 // vive lo que la zona: no se cuenta
+}
+unsafe extern "system" fn d_entrar(p: Obj, _: Obj, _: u32, _: u64, efecto: *mut u32) -> i32 {
+    PostMessageW((*(p as *const Destino)).zona, WM_MOUSEMOVE, 0, 0);
+    *efecto = 0;
+    0
+}
+unsafe extern "system" fn d_mover(p: Obj, _: u32, _: u64, efecto: *mut u32) -> i32 {
+    PostMessageW((*(p as *const Destino)).zona, WM_MOUSEMOVE, 0, 0);
+    *efecto = 0;
+    0
+}
+unsafe extern "system" fn d_salir(_: Obj) -> i32 {
+    0
+}
+
 pub struct Ocultar {
+    destino: Option<Box<Destino>>,
     zona: HWND,
     gancho: HANDLE,
     puesta: Option<(i32, i32, i32)>,
@@ -74,7 +112,10 @@ impl Ocultar {
         SetLayeredWindowAttributes(zona, 0, 1, 2); // casi transparente: con opacidad 0 no recibiria el raton
         // EVENT_SYSTEM_FOREGROUND, fuera de contexto (sin inyectar) y sin los avisos de Ascua.
         let gancho = SetWinEventHook(3, 3, null_mut(), aviso, 0, 0, 2);
-        Some(Ocultar { zona, gancho, puesta: None, paso: PASOS, asomada: true, esperando: false, libre: 0 })
+        OleInitialize(null_mut());
+        let mut destino = Box::new(Destino { tabla: &TABLA.0, zona });
+        let puesto = RegisterDragDrop(zona, &mut *destino as *mut Destino as *mut c_void) == 0;
+        Some(Ocultar { destino: puesto.then_some(destino), zona, gancho, puesta: None, paso: PASOS, asomada: true, esperando: false, libre: 0 })
     }
 
     /// Fraccion visible de la barra. Frena al llegar: casi un tercio aparece ya en el primer cuadro.
@@ -142,6 +183,9 @@ impl Drop for Ocultar {
             if !self.gancho.is_null() {
                 UnhookWinEvent(self.gancho);
             }
+            if self.destino.is_some() {
+                RevokeDragDrop(self.zona);
+            }
             DestroyWindow(self.zona);
         }
     }
@@ -152,7 +196,7 @@ mod pruebas {
     use super::*;
 
     fn prueba() -> Ocultar {
-        Ocultar { zona: null_mut(), gancho: null_mut(), puesta: None, paso: PASOS, asomada: true, esperando: false, libre: 0 }
+        Ocultar { destino: None, zona: null_mut(), gancho: null_mut(), puesta: None, paso: PASOS, asomada: true, esperando: false, libre: 0 }
     }
 
     #[test]
@@ -184,6 +228,18 @@ mod pruebas {
             v.push(o.asoma());
         }
         assert!(v[0] == 0.0 && v[1] > 0.29 && v.windows(2).all(|p| p[1] > p[0]), "{v:?}");
+    }
+
+    /// Arrastrar un archivo por el borde cuenta como llegar con el raton y nunca se acepta el archivo.
+    #[test]
+    fn un_archivo_arrastrado_no_se_acepta() {
+        unsafe {
+            let d = Destino { tabla: &TABLA.0, zona: null_mut() };
+            let (p, mut efecto, mut o) = (&d as *const Destino as Obj, 7u32, null_mut());
+            assert!(d_entrar(p, null_mut(), 0, 0, &mut efecto) == 0 && efecto == 0);
+            assert!(d_preguntar(p, &IID_DESTINO, &mut o) == 0 && o == p && d_preguntar(p, &Guid(1, 0, 0, [0; 8]), &mut o) != 0 && o.is_null());
+            assert_eq!(std::mem::size_of_val(&*d.tabla), 56);
+        }
     }
 
     #[test]

@@ -24,16 +24,19 @@ Ascua es una aplicación gratuita para Windows que reúne en un solo lugar lo qu
 
 ## ¿Para qué sirve?
 
-- **Barra de tareas.** Ocho estilos: normal, transparente, vidrio, sólido, islas, píldoras, flotante y pestañas. También puede ocultarse mientras no la usas.
-- **Mirador.** Panel en el escritorio con hora, procesador, memoria, gráfica, disco, red y los programas que más gastan.
+- **Barra de tareas.** Ocho estilos: normal, transparente, vidrio, sólido, islas, píldoras, flotante y pestañas. Los que la recortan llevan un borde fino. Tiene tres niveles de transparencia y puede ocultarse mientras no la usas.
+- **Mirador.** Panel en el escritorio con hora, procesador, memoria, gráfica, todos los discos, red, batería y los programas que más gastan. Lo pones donde quieras, en tres tamaños, y puede dibujar el último minuto.
 - **Sonido.** Mezclador junto al reloj con el volumen de cada aplicación. La rueda del ratón lo cambia y el clic central silencia.
 - **Apariencia.** Tema claro, oscuro o el de Windows, y un tono de color a tu gusto.
+- **Perfiles.** Guarda hasta tres formas de tener Ascua, por ejemplo Trabajo y Juego, y cambia con un clic.
+- **Avisos y atajos.** Una notificación si el equipo se calienta o un disco se llena, y atajos de teclado. Vienen apagados.
 - **Ahorro.** Se detiene sola cuando algo la tapa o hay un juego a pantalla completa.
 
 ## Las ventanas
 
 <table>
 <tr><td width="50%" align="center"><img src="docs/imagenes/es/piezas.webp" alt="Panel, mezclador y menú del zorro" width="100%"><br><sub>Panel, mezclador y menú del zorro</sub></td><td width="50%" align="center"><img src="docs/imagenes/es/temas.webp" alt="Tema claro y oscuro" width="100%"><br><sub>Tema claro y oscuro</sub></td></tr>
+<tr><td align="center"><img src="docs/imagenes/es/perfiles.webp" alt="Perfiles" width="100%"><br><sub>Perfiles</sub></td><td align="center"><img src="docs/imagenes/es/avisos.webp" alt="Avisos y atajos" width="100%"><br><sub>Avisos y atajos</sub></td></tr>
 <tr><td align="center"><img src="docs/imagenes/es/general.webp" alt="Idioma, arranque y privacidad" width="100%"><br><sub>Idioma, arranque y privacidad</sub></td><td align="center"><img src="docs/imagenes/es/instalador.webp" alt="El instalador" width="100%"><br><sub>El instalador</sub></td></tr>
 </table>
 
@@ -65,7 +68,7 @@ El mismo archivo sirve para actualizar y conserva tus ajustes. Para quitarla: Co
 ## Requisitos
 
 - Windows 11 de 64 bits. También se instala en Windows 10 (versión 2004 o posterior), pero ahí no se ha probado.
-- Se ha probado en un solo equipo, con procesador AMD.
+- Se ha probado en un solo equipo de escritorio, con procesador AMD y un monitor. La batería y el segundo monitor están programados, pero sin probar.
 - La temperatura y el ventilador leídos de la placa solo se ofrecen en placas ASUS con el chip NCT6798D. Se activan en **Rendimiento** y Windows pide permiso.
 
 ## Privacidad y seguridad

@@ -3,6 +3,7 @@
 //! - area de trabajo: con la barra oculta, su franja se cede a las ventanas maximizadas.
 //! Todo es reversible: `restaurar` devuelve lo que trae Windows, y `recuperar` limpia lo que dejara un cierre forzado.
 
+use crate::filo::Caja;
 use crate::win::*;
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -35,26 +36,27 @@ unsafe fn poner(h: HWND, r: HGDIOBJ) {
     }
 }
 
-/// Filas (inicial, final) y diametro de las esquinas de los bloques en el estilo `modo`, en una barra de `alto` px.
+/// Filas y radio de las esquinas de los bloques en el estilo `modo`, en una barra de `alto` px.
 /// En Pestanas el bloque sobresale por el lado de la pantalla, asi solo se redondea el de dentro.
-fn caja(modo: u8, alto: i32, s: f64, arriba: bool) -> (i32, i32, i32) {
+pub fn caja(modo: u8, alto: i32, s: f64, arriba: bool) -> Caja {
     let px = |v: f64| (v * s).round() as i32;
     let (y0, y1, d) = (px(AIRE), alto - px(AIRE), px(2.0 * RADIO));
-    match (modo, arriba) {
+    let (y0, y1, d) = match (modo, arriba) {
         (crate::barra::PILDORAS, _) => (y0, y1, y1 - y0),
         (crate::barra::PESTANAS, true) => (-d, y1, d),
         (crate::barra::PESTANAS, false) => (y0, alto + d, d),
         _ => (y0, y1, d),
-    }
+    };
+    Caja { y0, y1, radio: d as f64 / 2.0 }
 }
 
 /// Recorta la barra en `bloques` (vacio: entera) con la forma del estilo `modo` y deja ver la fraccion `asoma` desde su borde de la pantalla.
 pub unsafe fn aplicar(h: HWND, r: &RECT, modo: u8, bloques: &[(i32, i32)], s: f64, asoma: f64) {
     let (ancho, alto) = (r.right - r.left, r.bottom - r.top);
     let total = if bloques.is_empty() { CreateRectRgn(0, 0, ancho, alto) } else { CreateRectRgn(0, 0, 0, 0) };
-    let (y0, y1, d) = caja(modo, alto, s, arriba(r));
-    for (x0, x1) in bloques {
-        let b = CreateRoundRectRgn(*x0, y0, x1 + 1, y1 + 1, d, d); // Windows no incluye el ultimo pixel
+    // Solo lo de dentro de la linea: el borde y sus curvas los dibuja `filo.rs`, suavizados.
+    for p in caja(modo, alto, s, arriba(r)).enteros(bloques, alto, grosor(s)) {
+        let b = CreateRectRgn(p.left, p.top, p.right, p.bottom);
         CombineRgn(total, total, b, RGN_OR);
         DeleteObject(b);
     }
@@ -66,6 +68,11 @@ pub unsafe fn aplicar(h: HWND, r: &RECT, modo: u8, bloques: &[(i32, i32)], s: f6
     }
     RECORTADA.store(true, Ordering::Relaxed);
     poner(h, total);
+}
+
+/// Grosor del borde en px: siempre un numero entero, para que los lados rectos queden nitidos.
+pub fn grosor(s: f64) -> i32 {
+    (s.round() as i32).max(1)
 }
 
 pub fn arriba(r: &RECT) -> bool {
@@ -166,13 +173,14 @@ mod pruebas {
     #[test]
     fn cada_estilo_tiene_su_forma() {
         use crate::barra::*;
-        assert_eq!(caja(ISLAS, 48, 1.0, true), (4, 44, 20));
-        assert_eq!(caja(FLOTANTE, 60, 1.25, false), (5, 55, 25));
-        assert_eq!(caja(PILDORAS, 48, 1.0, true), (4, 44, 40)); // semicirculo completo
+        assert_eq!(caja(ISLAS, 48, 1.0, true), Caja { y0: 4, y1: 44, radio: 10.0 });
+        assert_eq!(caja(FLOTANTE, 60, 1.25, false), Caja { y0: 5, y1: 55, radio: 12.5 });
+        assert_eq!(caja(PILDORAS, 48, 1.0, true), Caja { y0: 4, y1: 44, radio: 20.0 }); // semicirculo completo
         for arriba in [true, false] {
             // Pegada a la pantalla por su lado y con aire por el otro.
-            let (y0, y1, d) = caja(PESTANAS, 48, 1.0, arriba);
-            assert_eq!((y0 + d / 2 <= 0, y1 - d / 2 >= 48), (arriba, !arriba));
+            let Caja { y0, y1, radio } = caja(PESTANAS, 48, 1.0, arriba);
+            let radio = radio as i32;
+            assert_eq!((y0 + radio <= 0, y1 - radio >= 48), (arriba, !arriba));
             assert_eq!(if arriba { 48 - y1 } else { y0 }, 4);
         }
     }

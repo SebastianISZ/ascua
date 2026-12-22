@@ -8,6 +8,8 @@ pub const CALLBACK: u32 = WM_APP + 1;
 /// Los dos iconos: el de Ascua y el del mezclador de sonido.
 pub const ASCUA: u32 = 1;
 pub const SONIDO: u32 = 2;
+/// Aviso de Windows: se hizo clic en la notificacion.
+pub const CLIC_AVISO: u32 = 0x405;
 
 /// Icono de Windows a partir de pixeles ARGB sin premultiplicar: Windows multiplica por el alfa al crearlo.
 unsafe fn icono_de(px: &[u32], n: i32) -> HANDLE {
@@ -123,6 +125,17 @@ pub unsafe fn anadir(hwnd: HWND, id: u32, icono: HANDLE, texto: &str) -> bool {
 /// Cambia el dibujo y el texto de un icono ya puesto.
 pub unsafe fn cambiar(hwnd: HWND, id: u32, icono: HANDLE, texto: &str) -> bool {
     Shell_NotifyIconW(NIM_MODIFY, &mut datos(hwnd, id, icono, texto)) != 0
+}
+
+/// Notificacion de Windows que sale del icono de Ascua. Si «No molestar» esta puesto, Windows la guarda sin interrumpir.
+pub unsafe fn avisar(hwnd: HWND, icono: HANDLE, titulo: &str, texto: &str) -> bool {
+    let mut d: NOTIFYICONDATAW = std::mem::zeroed();
+    d.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    (d.hWnd, d.uID, d.uFlags) = (hwnd, ASCUA, 0x10); // NIF_INFO
+    (d.dwInfoFlags, d.hBalloonIcon) = (0x4 | 0x20 | 0x80, icono); // icono propio y grande, respetando el tiempo de silencio
+    titulo.encode_utf16().take(63).zip(&mut d.szInfoTitle).for_each(|(c, x)| *x = c);
+    texto.encode_utf16().take(255).zip(&mut d.szInfo).for_each(|(c, x)| *x = c);
+    Shell_NotifyIconW(NIM_MODIFY, &mut d) != 0
 }
 
 pub unsafe fn quitar(hwnd: HWND, id: u32) {
