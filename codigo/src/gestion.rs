@@ -1,6 +1,6 @@
 //! Ventanas de interfaz de Ascua: el desplegable de la bandeja y la ventana de gestion.
 //! El desplegable resume lo principal; la ventana tiene una pagina por tema:
-//! Mirador, Barra de tareas, Sonido, Apariencia, Perfiles, Rendimiento, Avisos y atajos, y General.
+//! Mirador, Barra de tareas, Isla dinamica, Sonido y microfono, Apariencia, Perfiles, Rendimiento, Avisos y atajos, y General.
 //! Todo existe en claro y en oscuro.
 //! Ambas son ventanas en capas dibujadas por `Lienzo`; los clics se resuelven con una lista de zonas.
 
@@ -18,28 +18,31 @@ pub const GES_ALTO: i32 = 600;
 const CX: f64 = 281.0;
 const CW: f64 = 648.0;
 
-const P_BARRA: u8 = 1;
-const P_SONIDO: u8 = 2;
-const P_APARIENCIA: u8 = 3;
-const P_PERFILES: u8 = 4;
-pub const P_RENDIMIENTO: u8 = 5;
-pub const P_AVISOS: u8 = 6;
-pub const P_GENERAL: u8 = 7;
+pub const P_BARRA: u8 = 1;
+const P_ISLA: u8 = 2;
+const P_SONIDO: u8 = 3;
+const P_APARIENCIA: u8 = 4;
+const P_PERFILES: u8 = 5;
+pub const P_RENDIMIENTO: u8 = 6;
+pub const P_AVISOS: u8 = 7;
+pub const P_GENERAL: u8 = 8;
 /// Las primeras van bajo PERSONALIZAR; el resto, bajo SISTEMA.
-const PERSONALES: usize = 5;
+const PERSONALES: usize = 6;
 /// Paginas en el orden de la barra lateral: nombre e icono.
-const PAGINAS: [(&str, u8); 8] = [("Mirador", 0), ("Barra de tareas", 1), ("Sonido", 2), ("Apariencia", 15), ("Perfiles", 19), ("Rendimiento", 3), ("Avisos y atajos", 20), ("General", 4)];
+const PAGINAS: [(&str, u8); 9] = [("Mirador", 0), ("Barra de tareas", 1), ("Isla dinámica", 45), ("Sonido y micrófono", 2), ("Apariencia", 15), ("Perfiles", 19), ("Rendimiento", 3), ("Avisos y atajos", 20), ("General", 4)];
 /// Nombres de los perfiles, en el orden de `Config::perfiles`.
 pub const NOMBRES_PERFIL: [&str; PERFILES] = ["Trabajo", "Juego", "Descanso"];
 /// Letras de los atajos (con Ctrl + Alt + Mayus), en el orden de los bits de `Contexto::ocupados`.
-pub const LETRAS: [char; 3] = ['M', 'V', 'P'];
+pub const LETRAS: [char; 5] = ['M', 'V', 'P', 'C', 'S'];
 
 /// Lo que la ventana de gestion muestra y no esta en la configuracion.
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct Contexto {
     pub pagina: u8,
-    /// La barra de tareas esta en el borde inferior de la pantalla.
-    pub abajo: bool,
+    /// Lado de la pantalla donde esta la barra de tareas (`posicion.rs`).
+    pub lado: u8,
+    /// Si este Windows deja elegir ese lado; None mientras se averigua.
+    pub movible: Option<bool>,
     /// La placa tiene sensores que Ascua sabe leer; si no, no se mencionan.
     pub placa: bool,
     pub sensores: bool,
@@ -92,6 +95,14 @@ pub enum Accion {
     Pagina(u8),
     Mezclador,
     AbrirMezclador,
+    Micro,
+    AbrirMicro,
+    /// Saca los iconos de la flecha de iconos ocultos.
+    Fijar,
+    Isla(u8),
+    IslaLugar(u8),
+    VerIsla(u8),
+    Lado(u8),
     Dispositivos,
     Sensores,
     Arranque,
@@ -191,54 +202,59 @@ fn anillo(l: &mut Lienzo, activo: bool, x: f64, y: f64, w: f64, h: f64, r: f64) 
 fn interruptor(l: &mut Lienzo, x: f64, y: f64, on: bool) {
     #[cfg(test)]
     crate::idioma::CAJAS.with(|c| c.borrow_mut().push((x - 6.0, y, x + 40.0, y + 22.0, "interruptor".into())));
-    l.rrect(x, y, 40.0, 22.0, 11.0, if on { NARANJA } else { TRAZO() }, 1.0);
+    l.rrect(x, y, 40.0, 22.0, 11.0, if on { ACENTO() } else { TRAZO() }, 1.0);
     l.circulo(x + if on { 29.0 } else { 11.0 }, y + 11.0, 8.0, if on { CARBON_FIJO } else { BLANCO });
 }
 
 fn boton(l: &mut Lienzo, x: f64, y: f64, w: f64, h: f64, txt: &str, primario: bool, hover: bool) {
     if primario {
-        l.rrect(x, y, w, h, 10.0, NARANJA, 1.0);
+        l.rrect(x, y, w, h, 14.0, ACENTO(), 1.0);
         if hover {
-            l.rrect(x, y, w, h, 10.0, rgb(255, 255, 255), 0.18);
+            l.rrect(x, y, w, h, 14.0, rgb(255, 255, 255), 0.18);
         }
         l.texto_centrado(x + w / 2.0, y + h / 2.0 - 10.0, txt, F_SEMI14, OSCURO);
     } else {
-        if hover {
-            l.rrect(x, y, w, h, 10.0, CARBON(), 0.06);
-        }
-        l.borde(x, y, w, h, 10.0, BORDE(), 1.0);
+        l.rrect(x, y, w, h, 14.0, CARBON(), if hover { 0.14 } else { 0.08 });
         l.texto_centrado(x + w / 2.0, y + h / 2.0 - 10.0, txt, F_SEMI14, TEXTO());
     }
-    anillo(l, hover, x, y, w, h, 10.0);
+    anillo(l, hover, x, y, w, h, 14.0);
 }
 
 /// Interruptor de una seccion de Mirador en el desplegable: icono sobre su nombre.
 fn seccion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, x: f64, ico: u8, nombre: &str, on: bool, idx: usize) {
     let (y, a) = (134.0, Accion::Alt(idx));
-    l.rrect(x, y, 44.0, 44.0, 12.0, if on { NARANJA } else { PISTA() }, if on { 0.16 } else { 0.7 });
+    l.rrect(x, y, 44.0, 44.0, 12.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 0.7 });
     if hover == Some(a) {
         l.rrect(x, y, 44.0, 44.0, 12.0, CARBON(), 0.08);
     }
     anillo(l, hover == Some(a), x, y, 44.0, 44.0, 12.0);
-    l.icono(ico, x + 12.0, y + 12.0, if on { NARANJA_TXT() } else { TENUE() });
+    l.icono(ico, x + 12.0, y + 12.0, if on { ACENTO_TXT() } else { TENUE() });
     l.texto_centrado(x + 22.0, 182.0, nombre, F_REG11, if on { TEXTO() } else { TENUE() });
     z.push(Zona { x, y, w: 44.0, h: 66.0, a });
 }
 
+/// Fondo de toda tarjeta: liso; encendida o elegida lleva un velo del acento y su borde.
+fn carta(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), on: bool, encima: bool) {
+    l.rrect(x, y, w, h, r, TARJ(), l.capa());
+    if on {
+        l.rrect(x, y, w, h, r, ACENTO(), 0.13);
+        l.borde(x, y, w, h, r, ACENTO(), 0.55);
+    }
+    if encima {
+        l.rrect(x, y, w, h, r, CARBON(), 0.06);
+    }
+    anillo(l, encima, x, y, w, h, r);
+}
+
 /// Carcasa de una tarjeta del desplegable.
 fn tarjeta(l: &mut Lienzo, (x, y, w, h): (f64, f64, f64, f64), on: bool, encima: bool) {
-    l.rrect(x, y, w, h, 16.0, TARJ(), l.capa());
-    if encima {
-        l.rrect(x, y, w, h, 16.0, CARBON(), 0.05);
-    }
-    l.borde(x, y, w, h, 16.0, if on { NARANJA } else { BORDE() }, if on { 0.40 } else { 1.0 });
-    anillo(l, encima, x, y, w, h, 16.0);
+    carta(l, (x, y, w, h, 16.0), on, encima);
 }
 
 pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str, hover: Option<Accion>) -> Vec<Zona> {
     let mut z = Vec::new();
     l.fondo(FONDO());
-    l.brillo(340.0, 0.0, 240.0, AMBAR, 0.10);
+    l.brillo(340.0, 0.0, 240.0, ACENTO_2(), 0.10);
     l.marca(16.0, 16.0, 36.0);
     l.texto(62.0, 11.0, "ascua", F_SEMI20, TEXTO(), false);
     l.texto(62.0, 38.0, estado, F_REG12, SEC(), false);
@@ -250,8 +266,8 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
         l.rrect(20.0, 76.0, 320.0, 52.0, 12.0, CARBON(), 0.05);
     }
     anillo(l, hover == Some(a), 20.0, 76.0, 320.0, 52.0, 12.0);
-    l.rrect(28.0, 84.0, 36.0, 36.0, 10.0, if on { NARANJA } else { PISTA() }, if on { 0.16 } else { 1.0 });
-    l.icono(0, 36.0, 92.0, if on { NARANJA_TXT() } else { TENUE() });
+    l.rrect(28.0, 84.0, 36.0, 36.0, 10.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.icono(0, 36.0, 92.0, if on { ACENTO_TXT() } else { TENUE() });
     l.texto(76.0, 82.0, "Mirador", F_SEMI14, TEXTO(), false);
     l.texto(76.0, 103.0, "Elige qué secciones muestra", F_REG12, SEC(), false);
     interruptor(l, 292.0, 91.0, on);
@@ -270,21 +286,16 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
     for i in 0..crate::barra::ESTILOS {
         let (x, y) = (28.0 + (i % 4) as f64 * 78.0, 284.0 + (i / 4) as f64 * 46.0);
         eleccion(l, &mut z, hover, (x, y, 70.0, 40.0, 10.0), cfg.barra == i, Accion::Barra(i));
-        miniatura(l, (x + 5.0, y + 5.0, 60.0, 30.0, 6.0), i, 0, ctx.abajo);
+        miniatura(l, (x + 5.0, y + 5.0, 60.0, 30.0, 6.0), i, 0, ctx.lado);
     }
 
-    let a = Accion::AbrirMezclador;
-    tarjeta(l, (16.0, 394.0, 160.0, 72.0), false, hover == Some(a));
-    l.icono(2, 28.0, 406.0, NARANJA_TXT());
-    l.texto(164.0, 407.0, "Abrir", F_REG12, SEC(), true);
-    l.texto(28.0, 435.0, "Mezclador", F_SEMI13, TEXTO(), false);
-    z.push(Zona { x: 16.0, y: 394.0, w: 160.0, h: 72.0, a });
-    let (on, a) = (cfg.v[CONG_TAPADO], Accion::Alt(CONG_TAPADO));
-    tarjeta(l, (184.0, 394.0, 160.0, 72.0), on, hover == Some(a));
-    l.icono(11, 196.0, 406.0, if on { NARANJA_TXT() } else { TENUE() });
-    interruptor(l, 292.0, 405.0, on);
-    l.texto(196.0, 435.0, "Pausa automática", F_SEMI13, TEXTO(), false);
-    z.push(Zona { x: 184.0, y: 394.0, w: 160.0, h: 72.0, a });
+    let accesos = [(Accion::AbrirMezclador, 2, "Mezclador", false), (Accion::AbrirMicro, 25, "Micrófono", false), (Accion::VerIsla(crate::isla::P_CONTROLES), 45, "Isla", false), (Accion::Alt(CONG_TAPADO), 11, "Pausa", cfg.v[CONG_TAPADO])];
+    for (i, (a, ico, n, on)) in accesos.into_iter().enumerate() {
+        let x = 16.0 + i as f64 * 84.0;
+        eleccion(l, &mut z, hover, (x, 394.0, 76.0, 72.0, 16.0), on, a);
+        l.icono(ico, x + 28.0, 408.0, ACENTO_TXT());
+        l.texto_centrado(x + 38.0, 437.0, n, F_REG12, TEXTO());
+    }
 
     boton(l, 16.0, 482.0, 236.0, 44.0, "Abrir gestión", true, hover == Some(Accion::Gestion));
     z.push(Zona { x: 16.0, y: 482.0, w: 236.0, h: 44.0, a: Accion::Gestion });
@@ -300,39 +311,29 @@ fn vivo_flyout(l: &mut Lienzo, con: &Consumo) {
         l.circulo(x + 11.0, 25.0, 3.0, c);
         l.texto(x + 20.0, 17.0, t, F_REG12, TEXTO(), false);
     };
-    chip(l, 184.0, 76.0, NARANJA, &con.ram);
-    chip(l, 268.0, 76.0, AMBAR, &con.cpu);
+    chip(l, 184.0, 76.0, ACENTO(), &con.ram);
+    chip(l, 268.0, 76.0, ACENTO_2(), &con.cpu);
 }
 
 fn nav(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, y: f64, ico: u8, txt: &str, activo: bool, a: Accion) {
-    let (x, w, h) = (12.0, 216.0, 40.0);
+    let (x, w, h) = (12.0, 216.0, 36.0);
     if activo {
-        l.rrect_deg(x, y, w, h, 10.0, NARANJA, AMBAR, 0.13);
-        l.borde(x, y, w, h, 10.0, NARANJA, 0.25);
-        l.rrect(x, y + 10.0, 3.0, 20.0, 1.5, NARANJA, 1.0);
+        l.rrect(x, y, w, h, 12.0, ACENTO(), 0.22);
     } else if hover == Some(a) {
-        l.rrect(x, y, w, h, 10.0, CARBON(), 0.05);
+        l.rrect(x, y, w, h, 12.0, CARBON(), 0.06);
     }
-    anillo(l, hover == Some(a), x, y, w, h, 10.0);
-    l.icono(ico, 26.0, y + 10.0, if activo { NARANJA_TXT() } else { SEC() });
-    l.texto(56.0, y + 10.0, txt, if activo { F_SEMI14 } else { F_REG14 }, if activo { TEXTO() } else { SEC() }, false);
+    anillo(l, hover == Some(a), x, y, w, h, 12.0);
+    l.icono(ico, 26.0, y + 8.0, if activo { ACENTO_TXT() } else { SEC() });
+    l.texto(56.0, y + 8.0, txt, if activo { F_SEMI14 } else { F_REG14 }, if activo { TEXTO() } else { SEC() }, false);
     z.push(Zona { x, y, w, h, a });
 }
 
 /// Teja de una parte del Mirador: icono, nombre e interruptor. Toda la teja es zona de clic.
 fn teja(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (f64, f64, f64), ico: u8, nombre: &str, on: bool, a: Accion) {
     let h = 56.0;
-    l.rrect(x, y, w, h, 14.0, TARJ(), l.capa());
-    if on {
-        l.rrect_deg(x, y, w, h, 14.0, NARANJA, AMBAR, 0.09);
-    }
-    l.borde(x, y, w, h, 14.0, if on { NARANJA } else { BORDE() }, if on { 0.40 } else { 1.0 });
-    if hover == Some(a) {
-        l.rrect(x, y, w, h, 14.0, CARBON(), 0.05);
-    }
-    anillo(l, hover == Some(a), x, y, w, h, 14.0);
-    l.rrect(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, if on { NARANJA } else { PISTA() }, if on { 0.16 } else { 1.0 });
-    l.icono(ico, x + 18.0, y + 18.0, if on { NARANJA_TXT() } else { TENUE() });
+    carta(l, (x, y, w, h, 14.0), on, hover == Some(a));
+    l.rrect(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.icono(ico, x + 18.0, y + 18.0, if on { ACENTO_TXT() } else { TENUE() });
     interruptor(l, x + w - 52.0, y + 17.0, on);
     l.texto(x + 56.0, y + 19.0, nombre, F_SEMI13, if on { TEXTO() } else { SEC() }, false);
     z.push(Zona { x, y, w, h, a });
@@ -342,18 +343,13 @@ fn teja(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (f6
 fn opcion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (f64, f64, f64), ico: u8, nombre: &str, desc: &str, on: bool, estado: Option<&str>, a: Option<Accion>) {
     let h = 72.0;
     let encima = a.is_some() && hover == a;
-    l.rrect(x, y, w, h, 16.0, TARJ(), l.capa());
-    if encima {
-        l.rrect(x, y, w, h, 16.0, CARBON(), 0.05);
-    }
-    l.borde(x, y, w, h, 16.0, if on { NARANJA } else { BORDE() }, if on { 0.40 } else { 1.0 });
-    anillo(l, encima, x, y, w, h, 16.0);
-    l.rrect(x + 16.0, y + 18.0, 36.0, 36.0, 10.0, if on { NARANJA } else { PISTA() }, if on { 0.16 } else { 1.0 });
-    l.icono(ico, x + 24.0, y + 26.0, if on { NARANJA_TXT() } else { TENUE() });
+    carta(l, (x, y, w, h, 16.0), on, encima);
+    l.rrect(x + 16.0, y + 18.0, 36.0, 36.0, 10.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.icono(ico, x + 24.0, y + 26.0, if on { ACENTO_TXT() } else { TENUE() });
     l.texto(x + 64.0, y + 15.0, nombre, F_SEMI14, TEXTO(), false);
     l.texto(x + 64.0, y + 37.0, desc, F_REG12, SEC(), false);
     match estado {
-        Some(t) => l.texto(x + w - 24.0, y + 27.0, t, F_SEMI13, if on { NARANJA_TXT() } else { SEC() }, true),
+        Some(t) => l.texto(x + w - 24.0, y + 27.0, t, F_SEMI13, if on { ACENTO_TXT() } else { SEC() }, true),
         None => interruptor(l, x + w - 56.0, y + 25.0, on),
     }
     if let Some(a) = a {
@@ -363,16 +359,17 @@ fn opcion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (
 
 /// Carcasa de una tarjeta que se elige entre varias (estilo, tema, tono).
 fn eleccion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w, h, r): (f64, f64, f64, f64, f64), sel: bool, a: Accion) {
-    l.rrect(x, y, w, h, r, TARJ(), l.capa());
-    if sel {
-        l.rrect(x, y, w, h, r, NARANJA, 0.14);
-    }
-    if hover == Some(a) {
-        l.rrect(x, y, w, h, r, CARBON(), 0.05);
-    }
-    l.borde(x, y, w, h, r, if sel { NARANJA } else { BORDE() }, if sel { 0.6 } else { 1.0 });
-    anillo(l, hover == Some(a), x, y, w, h, r);
+    carta(l, (x, y, w, h, r), sel, hover == Some(a));
     z.push(Zona { x, y, w, h, a });
+}
+
+/// Fila de opciones cortas de la misma medida: solo el nombre, centrado.
+fn fila(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w, h, paso): (f64, f64, f64, f64, f64), nombres: &[&str], ahora: u8, a: fn(u8) -> Accion) {
+    for (i, n) in nombres.iter().enumerate() {
+        let (x, sel) = (x + i as f64 * paso, ahora == i as u8);
+        eleccion(l, z, hover, (x, y, w, h, 12.0), sel, a(i as u8));
+        l.texto_centrado(x + w / 2.0, y + h / 2.0 - 9.0, n, if sel { F_SEMI13 } else { F_REG12 }, if sel { TEXTO() } else { SEC() });
+    }
 }
 
 const ESTILOS: [(&str, &str); crate::barra::ESTILOS as usize] = [
@@ -403,10 +400,11 @@ fn accion_boton(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, x: f64
 const NOMBRES_TRASLUCIDA: [&str; 4] = ["Ninguna", "Suave", "Media", "Alta"];
 
 /// Pantalla en miniatura con la barra de tareas en el estilo `modo`, del lado y con el color que tiene de verdad.
-fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u8, traslucida: u8, abajo: bool) {
+fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u8, traslucida: u8, lado: u8) {
+    let abajo = lado == crate::posicion::ABAJO;
     let op = crate::barra::OPACIDAD[traslucida as usize % 4] as f64 / 255.0;
     l.rrect(x, y, w, h, r, FONDO(), 1.0);
-    l.rrect_deg(x, y, w, h, r, rgb(89, 41, 26), rgb(158, 92, 31), if oscuro() { 0.55 } else { 0.45 });
+    l.rrect_deg(x, y, w, h, r, ACENTO(), ACENTO_2(), if oscuro() { 0.42 } else { 0.50 }); // el fondo de pantalla, con su color
     let g = w > 300.0;
     let k = if g { 1.0 } else { w / 96.0 };
     let (bh, m, t, paso, n, rb) = if g { (26.0, 6.0, 12.0, 20.0, 7, 3.0) } else { (12.0 * k, 3.0 * k, 5.0 * k, 8.0 * k, 4, 1.5 * k) };
@@ -414,6 +412,25 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
     let osc = barra_oscura();
     let base = if osc { rgb(32, 30, 28) } else { rgb(243, 240, 236) };
     let (cr, cg, cb) = color_barra();
+    if lado >= crate::posicion::IZQUIERDA {
+        // A un lado de la pantalla la barra no se parte en bloques.
+        let der = lado == crate::posicion::DERECHA;
+        let bx = if der { x + w - bh } else { x };
+        let (c, o) = match modo {
+            crate::barra::TRANSPARENTE => (base, 0.0),
+            crate::barra::VIDRIO => (rgb(cr, cg, cb), 0.55 * op),
+            crate::barra::SOLIDO => (rgb(cr, cg, cb), op),
+            _ => (base, op),
+        };
+        l.rrect(bx, y, bh, h, r.min(bh / 2.0), c, o);
+        l.rrect(if der { bx } else { bx + bh / 2.0 }, y, bh / 2.0, h, 0.0, c, o);
+        let (n, d) = (3, h / 4.0);
+        for i in 0..n {
+            let t = t.min(d * 0.7);
+            l.rrect(bx + (bh - t) / 2.0, y + d * (i + 1) as f64 - t / 2.0, t, t, rb, [rgb(62, 123, 214), rgb(232, 116, 42), rgb(63, 163, 122)][i], 1.0);
+        }
+        return l.borde(x, y, w, h, r, BORDE(), 1.0);
+    }
     match modo {
         crate::barra::NORMAL => l.tapa(x, by, w, bh, r, base, op, abajo),
         crate::barra::VIDRIO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), 0.55 * op, abajo),
@@ -456,7 +473,7 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
 pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) -> Vec<Zona> {
     let mut z = Vec::new();
     l.fondo(FONDO());
-    l.brillo(830.0, -30.0, 340.0, AMBAR, 0.22); // brasa de fondo, arriba a la derecha
+    l.brillo(830.0, -30.0, 340.0, ACENTO_2(), 0.22); // brasa de fondo, arriba a la derecha
     l.rrect(0.0, 41.0, 240.0, GES_ALTO as f64 - 41.0, 0.0, LATERAL(), l.capa());
     // barra de titulo
     l.marca(14.0, 8.0, 24.0);
@@ -481,21 +498,21 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
     l.rrect(240.0, 41.0, 1.0, GES_ALTO as f64 - 41.0, 0.0, BORDE(), 1.0);
     // navegacion
     l.texto(24.0, 56.0, "PERSONALIZAR", F_REG11, SEC(), false);
-    l.texto(24.0, 294.0, "SISTEMA", F_REG11, SEC(), false);
+    l.texto(24.0, 314.0, "SISTEMA", F_REG11, SEC(), false);
     for (i, (nombre, ico)) in PAGINAS.iter().enumerate() {
-        let y = if i < PERSONALES { 78.0 + i as f64 * 40.0 } else { 316.0 + (i - PERSONALES) as f64 * 40.0 };
+        let y = if i < PERSONALES { 78.0 + i as f64 * 38.0 } else { 336.0 + (i - PERSONALES) as f64 * 38.0 };
         nav(l, &mut z, hover, y, *ico, nombre, ctx.pagina == i as u8, Accion::Pagina(i as u8));
     }
     // tarjeta En vivo: carcasa y rotulos fijos (las cifras se pintan aparte)
     l.rrect(12.0, 504.0, 216.0, 80.0, 14.0, TARJ(), l.capa());
-    l.borde(12.0, 504.0, 216.0, 80.0, 14.0, BORDE(), 1.0);
-    l.circulo(28.0, 524.0, 3.5, NARANJA);
+    l.circulo(28.0, 524.0, 3.5, ACENTO());
     l.texto(40.0, 517.0, "EN VIVO", F_REG11, SEC(), false);
     l.texto(28.0, 561.0, "RAM", F_REG11, TENUE(), false);
     l.texto(124.0, 561.0, "CPU", F_REG11, TENUE(), false);
 
     match ctx.pagina {
         P_BARRA => pagina_barra(l, &mut z, cfg, ctx, hover),
+        P_ISLA => pagina_isla(l, &mut z, cfg, ctx, hover),
         P_SONIDO => pagina_sonido(l, &mut z, cfg, hover),
         P_APARIENCIA => pagina_apariencia(l, &mut z, cfg, hover),
         P_RENDIMIENTO => pagina_rendimiento(l, &mut z, cfg, ctx, hover),
@@ -512,7 +529,7 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
 
 fn pagina_mirador(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     let y = 60.0;
-    l.rrect_deg(CX, y, CW, 100.0, 20.0, NARANJA, rgb(228, 92, 16), 1.0);
+    l.rrect_deg(CX, y, CW, 100.0, 20.0, ACENTO(), ACENTO_2(), 1.0);
     l.borde(CX, y, CW, 100.0, 20.0, CARBON_FIJO, 0.12);
     l.marca(CX + CW - 104.0, y + 12.0, 76.0);
     l.texto(CX + 28.0, y + 12.0, "Mirador", F_SEMI26, CARBON_FIJO, false);
@@ -548,7 +565,7 @@ fn pagina_mirador(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Context
         eleccion(l, z, hover, (x, 422.0, 72.0, 56.0, 10.0), cfg.esquina == i, Accion::Esquina(i));
         l.rrect(x + 12.0, 434.0, 48.0, 32.0, 4.0, PISTA(), 1.0);
         l.borde(x + 12.0, 434.0, 48.0, 32.0, 4.0, TRAZO(), 1.0);
-        l.rrect(x + if i % 2 == 0 { 15.0 } else { 48.0 }, if i < 2 { 437.0 } else { 451.0 }, 9.0, 12.0, 2.0, NARANJA, 1.0);
+        l.rrect(x + if i % 2 == 0 { 15.0 } else { 48.0 }, if i < 2 { 437.0 } else { 451.0 }, 9.0, 12.0, 2.0, ACENTO(), 1.0);
     }
     for (i, n) in NOMBRES_TAMANO.iter().enumerate() {
         let (x, sel) = (CX + 330.0 + i as f64 * 110.0, cfg.tamano == i as u8);
@@ -575,11 +592,7 @@ fn pagina_perfiles(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contex
         let (x, k) = (CX + i as f64 * 220.0, i as u8);
         let p = cfg.perfiles[i];
         let en_uso = p == Some(cfg.perfil());
-        l.rrect(x, 132.0, 208.0, 292.0, 16.0, TARJ(), l.capa());
-        if en_uso {
-            l.rrect_deg(x, 132.0, 208.0, 292.0, 16.0, NARANJA, AMBAR, 0.09);
-        }
-        l.borde(x, 132.0, 208.0, 292.0, 16.0, if en_uso { NARANJA } else { BORDE() }, if en_uso { 0.40 } else { 1.0 });
+        carta(l, (x, 132.0, 208.0, 292.0, 16.0), en_uso, false);
         l.texto(x + 16.0, 145.0, nombre, F_SEMI16, TEXTO(), false);
         let marco = (x + 16.0, 178.0, 176.0, 88.0, 10.0);
         let Some(p) = p else {
@@ -592,11 +605,11 @@ fn pagina_perfiles(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contex
             continue;
         };
         if en_uso {
-            l.texto(x + 192.0, 148.0, "En uso", F_REG12, NARANJA_TXT(), true);
+            l.texto(x + 192.0, 148.0, "En uso", F_REG12, ACENTO_TXT(), true);
         }
-        miniatura(l, marco, p.barra, p.traslucida, ctx.abajo);
+        miniatura(l, marco, p.barra, p.traslucida, ctx.lado);
         let color = TONOS.get((p.tono as usize).wrapping_sub(1)).and_then(|t| u32::from_str_radix(&t.1[1..], 16).ok());
-        l.circulo(x + 22.0, 288.0, 6.0, if p.tono == TONO_NINGUNO { SEC() } else { color.unwrap_or(NARANJA) });
+        l.circulo(x + 22.0, 288.0, 6.0, if p.tono == TONO_NINGUNO { SEC() } else { color.unwrap_or(ACENTO()) });
         l.texto(x + 36.0, 279.0, ESTILOS[p.barra as usize % ESTILOS.len()].0, F_SEMI13, TEXTO(), false);
         let sec = [p.v[CPU], p.v[MEM], p.v[GPU], p.v[DISCO], p.v[RED], p.v[PROC]];
         l.texto(x + 16.0, 301.0, &if p.v[MIRADOR] { cuantas(&sec) } else { t("Mirador apagado").to_string() }, F_REG12, SEC(), false);
@@ -637,9 +650,9 @@ fn pagina_avisos(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto
     opcion(l, z, hover, (CX, 470.0, CW), 23, "Atajos de teclado", "Funcionan desde cualquier programa", cfg.atajos, None, Some(Accion::Atajos));
     let ocupadas: Vec<String> = LETRAS.iter().enumerate().filter(|(i, _)| ctx.ocupados >> i & 1 == 1).map(|(_, c)| c.to_string()).collect();
     if ocupadas.is_empty() {
-        l.texto(CX, 553.0, "Ctrl + Alt + Mayús y:   M Mirador   ·   V Mezclador   ·   P Siguiente perfil", F_REG12, SEC(), false);
+        l.texto(CX, 553.0, "Ctrl + Alt + Mayús y:   M Mirador  ·  V Mezclador  ·  P Perfil  ·  C Isla  ·  S Silenciar el micrófono", F_REG12, SEC(), false);
     } else {
-        l.texto(CX, 553.0, &t("Otro programa ya usa Ctrl + Alt + Mayús + {a}. El resto funciona.").replace("{a}", &ocupadas.join(", ")), F_REG12, NARANJA_TXT(), false);
+        l.texto(CX, 553.0, &t("Otro programa ya usa Ctrl + Alt + Mayús + {a}. El resto funciona.").replace("{a}", &ocupadas.join(", ")), F_REG12, ACENTO_TXT(), false);
     }
 }
 
@@ -669,6 +682,13 @@ pub fn describir(a: Accion, cfg: &Config, ctx: &Contexto) -> (String, Tipo) {
         Accion::AvisoDisco => (solo("Disco casi lleno"), Tipo::Interruptor(cfg.aviso_disco)),
         Accion::Atajos => (solo("Atajos de teclado"), Tipo::Interruptor(cfg.atajos)),
         Accion::Mezclador => (solo("Mezclador junto al reloj"), Tipo::Interruptor(cfg.mezclador)),
+        Accion::Micro => (solo("Micrófono junto al reloj"), Tipo::Interruptor(cfg.microfono)),
+        Accion::AbrirMicro => (solo("Abrir micrófono"), Tipo::Boton),
+        Accion::Fijar => (solo("Dejarlos en la barra"), Tipo::Boton),
+        Accion::Isla(i) => (par("Isla dinámica", ISLA[i as usize % 3].0), Tipo::Opcion(cfg.isla == i)),
+        Accion::IslaLugar(i) => (par("Lugar", ISLA_LUGAR[i as usize % 3]), Tipo::Opcion(cfg.isla_lugar == i)),
+        Accion::VerIsla(i) => (par("Abrir", crate::isla::PAGINAS[i as usize % crate::isla::PAGINAS.len()].0), Tipo::Boton),
+        Accion::Lado(i) => (par("Posición de la barra", LADOS[i as usize % 4]), Tipo::Opcion(ctx.lado == i)),
         Accion::Arranque => (solo("Abrir con Windows"), if ctx.arranque == crate::arranque::Arranque::Bloqueado { Tipo::Boton } else { Tipo::Interruptor(ctx.arranque == crate::arranque::Arranque::Si) }),
         Accion::UsarPerfil(i) => (par("Usar", NOMBRES_PERFIL[i as usize % PERFILES]), Tipo::Boton),
         Accion::GuardarPerfil(i) => {
@@ -724,60 +744,120 @@ pub fn numero(a: Accion) -> i32 {
         Accion::Cerrar => (30, 0),
         Accion::Minimizar => (31, 0),
         Accion::Traslucida(i) => (32, i as i32),
+        Accion::Micro => (33, 0),
+        Accion::AbrirMicro => (34, 0),
+        Accion::Isla(i) => (35, i as i32),
+        Accion::IslaLugar(i) => (36, i as i32),
+        Accion::VerIsla(i) => (37, i as i32),
+        Accion::Lado(i) => (38, i as i32),
+        Accion::Fijar => (39, 0),
     };
     familia << 8 | k
 }
 
 fn pagina_barra(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
-    cabecera(l, "Barra de tareas", "Elige cómo se ve y si se esconde cuando no la usas");
-    miniatura(l, (CX, 132.0, CW, 84.0, 16.0), cfg.barra, cfg.traslucida, ctx.abajo);
-    let vy = if ctx.abajo { 140.0 } else { 152.0 };
-    l.rrect(441.0, vy, 328.0, 56.0, 10.0, FONDO(), 0.94);
-    l.borde(441.0, vy, 328.0, 56.0, 10.0, BORDE(), 1.0);
+    cabecera(l, "Barra de tareas", "Elige cómo se ve, dónde va y si se esconde");
+    miniatura(l, (CX, 132.0, CW, 84.0, 16.0), cfg.barra, cfg.traslucida, ctx.lado);
+    let vy = [137.0, 163.0, 150.0, 150.0][ctx.lado as usize % 4];
+    l.rrect(441.0, vy, 328.0, 48.0, 14.0, FONDO(), 0.94);
     let (nombre, que) = ESTILOS[cfg.barra as usize % ESTILOS.len()];
-    l.texto(457.0, vy + 10.0, &format!("{}: {}", t("Así se ve"), t(nombre)), F_SEMI13, TEXTO(), false);
-    l.texto(457.0, vy + 30.0, que, F_REG12, SEC(), false);
-    rotulo(l, 230.0, "ESTILO");
+    l.texto(457.0, vy + 5.0, &format!("{}: {}", t("Así se ve"), t(nombre)), F_SEMI13, TEXTO(), false);
+    l.texto(457.0, vy + 24.0, que, F_REG12, SEC(), false);
+    rotulo(l, 225.0, "ESTILO");
     for (i, (t, _)) in ESTILOS.iter().enumerate() {
-        let (x, y, m) = (CX + (i % 4) as f64 * 165.0, 250.0 + (i / 4) as f64 * 90.0, i as u8);
-        eleccion(l, z, hover, (x, y, 153.0, 82.0, 14.0), cfg.barra == m, Accion::Barra(m));
-        miniatura(l, (x + 12.0, y + 8.0, 129.0, 46.0, 8.0), m, 0, ctx.abajo);
-        l.texto_centrado(x + 76.5, y + 57.0, t, if cfg.barra == m { F_SEMI13 } else { F_REG12 }, if cfg.barra == m { TEXTO() } else { SEC() });
+        let (x, y, m) = (CX + (i % 4) as f64 * 165.0, 244.0 + (i / 4) as f64 * 76.0, i as u8);
+        eleccion(l, z, hover, (x, y, 153.0, 70.0, 14.0), cfg.barra == m, Accion::Barra(m));
+        miniatura(l, (x + 12.0, y + 7.0, 129.0, 38.0, 8.0), m, 0, ctx.lado);
+        l.texto_centrado(x + 76.5, y + 48.0, t, if cfg.barra == m { F_SEMI13 } else { F_REG12 }, if cfg.barra == m { TEXTO() } else { SEC() });
     }
-    l.texto(CX, 441.0, "Transparencia", F_SEMI14, TEXTO(), false);
-    for (i, t) in NOMBRES_TRASLUCIDA.iter().enumerate() {
-        let (x, sel) = (446.0 + i as f64 * 123.0, cfg.traslucida == i as u8);
-        eleccion(l, z, hover, (x, 434.0, 114.0, 34.0, 10.0), sel, Accion::Traslucida(i as u8));
-        l.texto_centrado(x + 57.0, 442.0, t, if sel { F_SEMI13 } else { F_REG12 }, if sel { TEXTO() } else { SEC() });
+    l.texto(CX, 409.0, "Posición", F_SEMI14, TEXTO(), false);
+    if ctx.movible == Some(true) {
+        for (i, t) in LADOS.iter().enumerate() {
+            let (x, sel, y) = (446.0 + i as f64 * 123.0, ctx.lado == i as u8, 402.0);
+            eleccion(l, z, hover, (x, y, 114.0, 34.0, 12.0), sel, Accion::Lado(i as u8));
+            l.rrect(x + 11.0, y + 10.0, 20.0, 14.0, 3.0, TRAZO(), 1.0);
+            let (dx, dy, w, h) = [(0.0, 10.0, 20.0, 4.0), (0.0, 0.0, 20.0, 4.0), (0.0, 0.0, 5.0, 14.0), (15.0, 0.0, 5.0, 14.0)][i];
+            l.rrect(x + 11.0 + dx, y + 10.0 + dy, w, h, 1.5, ACENTO_TXT(), 1.0);
+            l.texto(x + 39.0, y + 8.0, t, if sel { F_SEMI13 } else { F_REG12 }, if sel { TEXTO() } else { SEC() }, false);
+        }
+    } else if ctx.movible == Some(false) {
+        l.texto(446.0, 410.0, "Tu versión de Windows no deja moverla.", F_REG12, SEC(), false);
     }
-    opcion(l, z, hover, (CX, 480.0, CW), 1, "Ocultar mientras no se usa", "Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", cfg.ocultar, None, Some(Accion::Ocultar));
-    l.texto(CX, 562.0, "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad.", F_REG12, TENUE(), false);
+    l.texto(CX, 451.0, "Transparencia", F_SEMI14, TEXTO(), false);
+    fila(l, z, hover, (446.0, 444.0, 114.0, 34.0, 123.0), &NOMBRES_TRASLUCIDA, cfg.traslucida, Accion::Traslucida);
+    opcion(l, z, hover, (CX, 488.0, CW), 1, "Ocultar mientras no se usa", "Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", cfg.ocultar, None, Some(Accion::Ocultar));
+    let vertical = ctx.lado >= crate::posicion::IZQUIERDA && (cfg.ocultar || crate::barra::recortada(cfg.barra));
+    let nota = if vertical { "Con la barra a un lado, los bloques y el modo oculto esperan a que vuelva." } else { "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad." };
+    l.texto(CX, 568.0, nota, F_REG12, if vertical { ACENTO_TXT() } else { SEC() }, false);
+}
+
+/// Lados de la pantalla, en el orden de `posicion.rs`.
+const LADOS: [&str; 4] = ["Abajo", "Arriba", "Izquierda", "Derecha"];
+const ISLA: [(&str, &str); 3] = [("Apagada", "No aparece"), ("Se aparta", "Deja sitio a las ventanas"), ("Siempre", "Encima de las ventanas")];
+const ISLA_LUGAR: [&str; 3] = ["Según la barra", "Arriba", "Abajo"];
+
+fn pagina_isla(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
+    cabecera(l, "Isla dinámica", "Una píldora con la hora que se abre al acercar el ratón");
+    miniatura(l, (CX, 132.0, CW, 84.0, 16.0), cfg.barra, cfg.traslucida, ctx.lado);
+    if cfg.isla > 0 {
+        let abajo = match cfg.isla_lugar {
+            1 => false,
+            2 => true,
+            _ => ctx.lado == crate::posicion::ABAJO,
+        };
+        let con_barra = ctx.lado == if abajo { crate::posicion::ABAJO } else { crate::posicion::ARRIBA };
+        let hueco = if con_barra { 32.0 } else { 6.0 };
+        let (x, y) = (CX + CW / 2.0 - 64.0, if abajo { 216.0 - hueco - 28.0 } else { 132.0 + hueco });
+        l.rrect(x, y, 128.0, 28.0, 14.0, FONDO(), 1.0);
+        l.texto(x + 16.0, y + 5.0, "10:24", F_SEMI13, TEXTO(), false);
+        l.icono(33, x + 64.0, y + 4.0, ACENTO_TXT());
+        l.texto(x + 112.0, y + 5.0, "24°", F_REG12, SEC(), true);
+    }
+    rotulo(l, 230.0, "CUÁNDO SE VE");
+    for (i, (n, d)) in ISLA.iter().enumerate() {
+        let (x, sel) = (CX + i as f64 * 220.0, cfg.isla == i as u8);
+        eleccion(l, z, hover, (x, 250.0, 208.0, 64.0, 14.0), sel, Accion::Isla(i as u8));
+        l.texto(x + 16.0, 261.0, n, F_SEMI14, TEXTO(), false);
+        l.texto(x + 16.0, 283.0, d, F_REG12, SEC(), false);
+    }
+    rotulo(l, 330.0, "LUGAR");
+    fila(l, z, hover, (CX, 350.0, 208.0, 40.0, 220.0), &ISLA_LUGAR, cfg.isla_lugar, Accion::IslaLugar);
+    rotulo(l, 406.0, "QUÉ TRAE");
+    for (i, (n, ico)) in crate::isla::PAGINAS.iter().enumerate() {
+        let (x, a) = (CX + i as f64 * 94.0, Accion::VerIsla(i as u8));
+        eleccion(l, z, hover, (x, 426.0, 84.0, 70.0, 14.0), false, a);
+        l.icono(*ico, x + 32.0, 438.0, ACENTO_TXT());
+        l.texto_centrado(x + 42.0, 468.0, n, F_REG11, TEXTO());
+    }
+    l.texto(CX, 512.0, "Púlsalas para abrirla en esa página. Dentro, la rueda del ratón pasa de una a otra.", F_REG12, SEC(), false);
+    l.texto(CX, 534.0, "Sobre la canción, la rueda cambia el volumen de ese programa. El clima se enciende al escribir tu ciudad.", F_REG12, SEC(), false);
 }
 
 fn pagina_sonido(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option<Accion>) {
-    cabecera(l, "Sonido", "Volumen general y de cada aplicación");
+    cabecera(l, "Sonido y micrófono", "Volumen de cada aplicación y quién te escucha");
     opcion(l, z, hover, (CX, 132.0, CW), 2, "Mezclador junto al reloj", "Un icono de altavoz abre el volumen de cada aplicación", cfg.mezclador, None, Some(Accion::Mezclador));
-    accion_boton(l, z, hover, CX, 220.0, 164.0, "Abrir mezclador", true, Accion::AbrirMezclador);
-    accion_boton(l, z, hover, CX + 176.0, 220.0, 196.0, "Dispositivos de sonido", false, Accion::Dispositivos);
-    rotulo(l, 282.0, "CÓMO SE USA");
-    let ayudas = [("Rueda del ratón", "Sube y baja de 2 en 2", 110.0, 0.0), ("Clic en el altavoz", "Silencia y devuelve el sonido", 60.0, -1.0), ("Franja clara", "Se mueve con lo que suena", 130.0, 80.0)];
+    opcion(l, z, hover, (CX, 212.0, CW), 25, "Micrófono junto al reloj", "Verde si alguien te escucha, rojo en silencio. Con un clic se silencia para todos.", cfg.microfono, None, Some(Accion::Micro));
+    accion_boton(l, z, hover, CX, 300.0, 208.0, "Abrir mezclador", true, Accion::AbrirMezclador);
+    accion_boton(l, z, hover, CX + 220.0, 300.0, 208.0, "Abrir micrófono", false, Accion::AbrirMicro);
+    accion_boton(l, z, hover, CX + 440.0, 300.0, 208.0, "Dispositivos de sonido", false, Accion::Dispositivos);
+    rotulo(l, 360.0, "CÓMO SE USA");
+    let ayudas = [("Rueda del ratón", "De 2 en 2; rápido, de 4 en 4", 0.6, 0.0), ("Clic en el altavoz", "Silencia y devuelve el sonido", 0.4, -1.0), ("Franja clara", "Se mueve con lo que suena", 0.75, 0.6)];
     for (i, (t, d, vol, pico)) in ayudas.into_iter().enumerate() {
-        let x = CX + i as f64 * 220.0;
-        let c = if pico < 0.0 { TENUE() } else { NARANJA };
-        l.rrect(x, 304.0, 208.0, 100.0, 16.0, TARJ(), l.capa());
-        l.borde(x, 304.0, 208.0, 100.0, 16.0, BORDE(), 1.0);
-        l.rrect(x + 16.0, 326.0, 176.0, 4.0, 2.0, TRAZO(), 1.0);
-        l.rrect(x + 16.0, 326.0, vol, 4.0, 2.0, c, 1.0);
+        let (x, y) = (CX + i as f64 * 220.0, 382.0);
+        carta(l, (x, y, 208.0, 100.0, 16.0), false, false);
+        crate::piezas::barra_gruesa(l, (x + 12.0, y + 12.0, 184.0, 30.0, 11.0), vol, pico < 0.0, false, |l, c, _| {
+            l.icono(if pico < 0.0 { 14 } else { 13 }, x + 20.0, y + 17.0, if pico < 0.0 { MUDO() } else { c });
+        });
         if pico > 0.0 {
-            l.rrect(x + 18.0, 326.0, pico, 4.0, 2.0, TEXTO(), 1.0);
+            l.rrect(x + 22.0, y + 36.0, 120.0 * pico, 3.0, 1.5, FRANJA(), 1.0);
         }
-        l.circulo(x + 16.0 + vol, 328.0, 7.0, c);
-        l.texto(x + 16.0, 350.0, t, F_SEMI14, TEXTO(), false);
-        l.texto(x + 16.0, 372.0, d, F_REG12, SEC(), false);
+        l.texto(x + 16.0, y + 51.0, t, F_SEMI14, TEXTO(), false);
+        l.texto(x + 16.0, y + 73.0, d, F_REG12, SEC(), false);
     }
-    rotulo(l, 424.0, "SI NO VES EL ICONO");
-    l.texto(CX, 445.0, "Windows guarda los iconos nuevos en la flecha que está junto al reloj.", F_REG14, TEXTO(), false);
-    l.texto(CX, 467.0, "Ábrela y arrastra el altavoz hasta la barra para dejarlo a la vista.", F_REG14, TEXTO(), false);
+    rotulo(l, 498.0, "SI NO VES LOS ICONOS");
+    l.texto(CX, 518.0, "Windows guarda los iconos nuevos en la flecha que está junto al reloj.", F_REG14, TEXTO(), false);
+    l.texto(CX, 540.0, "Con este botón quedan siempre a la vista.", F_REG14, TEXTO(), false);
+    accion_boton(l, z, hover, CX + 440.0, 514.0, 208.0, "Dejarlos en la barra", false, Accion::Fijar);
 }
 
 fn pagina_apariencia(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option<Accion>) {
@@ -789,7 +869,7 @@ fn pagina_apariencia(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Opt
         let (a, b) = if w > 100.0 { (60.0, 90.0) } else { (30.0, 38.0) };
         l.rrect(x + 44.0, 178.0, a, 6.0, 3.0, tinta, 1.0);
         l.rrect(x + 44.0, 191.0, b, 6.0, 3.0, tinta, 0.5);
-        l.rrect(x + 44.0, 204.0, 26.0, 8.0, 4.0, NARANJA, 1.0);
+        l.rrect(x + 44.0, 204.0, 26.0, 8.0, 4.0, ACENTO(), 1.0);
     };
     cabecera(l, "Apariencia", "Tema y color de las ventanas de Ascua");
     rotulo(l, 132.0, "TEMA");
@@ -841,7 +921,6 @@ fn pagina_apariencia(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Opt
 fn pagina_rendimiento(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     cabecera(l, "Rendimiento", "Lo que gasta Ascua y cuándo se detiene");
     l.rrect(CX, 132.0, CW, 132.0, 16.0, TARJ(), l.capa());
-    l.borde(CX, 132.0, CW, 132.0, 16.0, BORDE(), 1.0);
     l.texto(CX + 24.0, 177.0, "Memoria", F_REG12, SEC(), false);
     l.texto(CX + 24.0, 233.0, "Procesador de todo el equipo", F_REG12, SEC(), false);
     l.texto(571.0, 144.0, "PROCESADOR, ÚLTIMAS LECTURAS", F_REG11, TENUE(), false);
@@ -868,11 +947,10 @@ fn pagina_general(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Context
     opcion(l, z, hover, (CX, 132.0, CW), 16, "Abrir con Windows", d, ctx.arranque == Arranque::Si, e, Some(Accion::Arranque));
     rotulo(l, 224.0, "ACERCA DE");
     l.rrect(CX, 246.0, CW, 152.0, 16.0, TARJ(), l.capa());
-    l.borde(CX, 246.0, CW, 152.0, 16.0, BORDE(), 1.0);
     l.marca(309.0, 274.0, 96.0);
     l.texto(433.0, 264.0, "ascua", F_SEMI26, TEXTO(), false);
     l.texto(433.0, 303.0, &format!("{} {} · {} {}", t("Versión"), env!("CARGO_PKG_VERSION"), t("Creada por"), env!("CARGO_PKG_AUTHORS")), F_REG14, SEC(), false);
-    l.texto(433.0, 335.0, "No usa internet, no envía datos y no necesita cuenta.", F_REG14, TEXTO(), false);
+    l.texto(433.0, 335.0, "Sin cuenta ni rastreo. Internet, solo para el clima si lo enciendes.", F_REG14, TEXTO(), false);
     l.texto(433.0, 357.0, &format!("© 2026 {}. {}", env!("CARGO_PKG_AUTHORS"), t("Todos los derechos reservados.")), F_REG14, TEXTO(), false);
     accion_boton(l, z, hover, CX, 414.0, 212.0, "Abrir carpeta de ajustes", false, Accion::Carpeta);
     accion_boton(l, z, hover, CX + 224.0, 414.0, 232.0, "Buscar versión nueva", false, Accion::Novedades);
@@ -901,7 +979,7 @@ fn vivo_gestion(l: &mut Lienzo, con: &Consumo, pagina: u8) {
     for (i, v) in con.hist.iter().enumerate() {
         let alto = ((*v / max) as f64 * gh).clamp(3.0, gh);
         let bx = gx + gw - (n - i) as f64 * paso;
-        l.rrect_deg(bx, gy + gh - alto, paso - 1.6, alto, 1.5, NARANJA, NARANJA_TXT(), 1.0);
+        l.rrect_deg(bx, gy + gh - alto, paso - 1.6, alto, 1.5, ACENTO(), ACENTO_TXT(), 1.0);
     }
 }
 
@@ -1019,7 +1097,7 @@ mod pruebas {
             return dibujar_flyout(&mut l, &CFG, &Default::default(), "", None);
         }
         let mut l = Lienzo::nuevo(GES_ANCHO, GES_ALTO, 1.0).expect("lienzo");
-        dibujar_gestion(&mut l, &CFG, &Contexto { pagina, ..Default::default() }, None)
+        dibujar_gestion(&mut l, &CFG, &Contexto { pagina, movible: Some(true), ..Default::default() }, None)
     }
 
     /// Diagnostico: guarda cada pagina en claro y oscuro como BMP sin abrir la ventana.
@@ -1045,7 +1123,7 @@ mod pruebas {
                 (v[GPU], v[DISCO], v[RED], v[PROC]) = (false, false, false, false);
                 cfg.perfiles = [Some(cfg.perfil()), Some(Config { v, tono: 3, tema, ..CFG }.perfil()), None];
                 let con = Consumo { ram: crate::idioma::cifra("10.9 MB".into()), cpu: crate::idioma::cifra("0.02 %".into()), hist: (0..40).map(|i| (i * 7 % 10) as f32 / 9.0).collect() };
-                let ctx = Contexto { pagina, placa: true, sensores: true, bateria: true, ..Default::default() };
+                let ctx = Contexto { pagina, placa: true, sensores: true, bateria: true, lado: std::env::var("ASCUA_LADO").ok().and_then(|v| v.parse().ok()).unwrap_or(1), movible: Some(true), ..Default::default() };
                 if pagina == DESPLEGABLE {
                     dibujar_flyout(&mut l, &Config { v: std::array::from_fn(|i| i != DISCO), ..cfg }, &ctx, &t("Activo · {n} secciones visibles").replace("{n}", "5"), None);
                     vivo_flyout(&mut l, &con);
@@ -1103,7 +1181,7 @@ mod pruebas {
         assert!(ir(0, Accion::Alt(GPU), Dir::Der) == Accion::Alt(GPU));
         assert!(ir(0, Accion::Esquina(0), Dir::Der) == Accion::Esquina(1) && ir(0, Accion::Esquina(0), Dir::Abajo) == Accion::Mover);
         assert!(ir(P_AVISOS, Accion::TempMax(80), Dir::Der) == Accion::TempMax(85) && ir(P_AVISOS, Accion::TempMax(80), Dir::Abajo) == Accion::AvisoDisco);
-        assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && matches!(ir(P_BARRA, Accion::Barra(6), Dir::Abajo), Accion::Traslucida(_)));
+        assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && matches!(ir(P_BARRA, Accion::Barra(6), Dir::Abajo), Accion::Lado(_)) && ir(P_BARRA, Accion::Lado(1), Dir::Abajo) == Accion::Traslucida(1));
         assert!(ir(P_BARRA, Accion::Traslucida(1), Dir::Der) == Accion::Traslucida(2) && ir(P_BARRA, Accion::Traslucida(1), Dir::Abajo) == Accion::Ocultar);
     }
 
@@ -1153,7 +1231,8 @@ mod pruebas {
                     let par = k % 2 == 0;
                     let mut cfg = Config { v: [par; N], tono: if k == 7 { TONO_PROPIO } else { k }, barra: k, graficas: par, aviso_temp: par, aviso_disco: par, atajos: par, ..CFG };
                     cfg.perfiles = [Some(cfg.perfil()), (k > 3).then(|| CFG.perfil()), None];
-                    let ctx = Contexto { pagina, placa: true, sensores: k % 2 == 0, arranque: if par { Arranque::Si } else { Arranque::Bloqueado }, bateria: k > 2, moviendo: par, confirmar: (k < 4).then_some(0), ocupados: k, abajo: false };
+                    let ctx = Contexto { pagina, placa: true, sensores: k % 2 == 0, arranque: if par { Arranque::Si } else { Arranque::Bloqueado }, bateria: k > 2, moviendo: par, confirmar: (k < 4).then_some(0), ocupados: k, lado: k % 4, movible: [Some(true), Some(false)][k as usize / 6] };
+                    (cfg.isla, cfg.isla_lugar) = (k % 3, k % 3);
                     let (an, z) = if pagina == DESPLEGABLE {
                         let mut l = Lienzo::nuevo(FLY_ANCHO, FLY_ALTO, 1.0).expect("lienzo");
                         (FLY_ANCHO, dibujar_flyout(&mut l, &cfg, &ctx, "En pausa: el panel no se ve", None))

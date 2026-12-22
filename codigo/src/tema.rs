@@ -1,6 +1,7 @@
-//! Paleta de Ascua (variante 4 del logotipo: crema, naranja brasa y carbon) en modo claro y oscuro.
+//! Paleta de Ascua en modo claro y oscuro. El acento y el tinte de las superficies salen del fondo de pantalla; sin color que
+//! tomar (o con «Sin tinte») son los del logotipo: crema, naranja brasa y carbon.
 //! El modo sigue al de Windows (AppsUseLightTheme), que se vuelve a leer en cada tic, salvo que el usuario fije uno. Colores 0xRRGGBB.
-//! Contrastes AA: texto sobre fondo 15:1 (claro) y 15:1 (oscuro); NARANJA solo para rellenos, NARANJA_TXT para texto.
+//! Contrastes AA: texto sobre fondo 15:1 (claro) y 15:1 (oscuro); ACENTO solo para rellenos, ACENTO_TXT para texto.
 #![allow(non_snake_case)]
 
 use crate::lienzo::{rgb, Color};
@@ -16,6 +17,9 @@ static ELEGIDO: AtomicU8 = AtomicU8::new(crate::config::TEMA_WINDOWS);
 static TONO_ON: AtomicBool = AtomicBool::new(false);
 static TONO_H: AtomicU32 = AtomicU32::new(0);
 static TONO_S: AtomicU32 = AtomicU32::new(0);
+/// Acento, acento segundo, texto y franja, primero en claro y luego en oscuro. Se calculan al cambiar el tono, no al dibujar.
+static ACENTOS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+const BRASA: [Color; 8] = [NARANJA, rgb(217, 119, 6), rgb(184, 74, 14), rgb(156, 61, 8), NARANJA, rgb(217, 119, 6), rgb(255, 140, 80), rgb(255, 227, 200)];
 static PROXIMA: AtomicU64 = AtomicU64::new(0);
 static HUELLA: Mutex<String> = Mutex::new(String::new());
 
@@ -88,6 +92,9 @@ pub fn releer() {
     HUELLA.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+/// Cada cuanto se mira el color de un fondo animado.
+const ANIMADO_MS: u64 = 60_000;
+
 /// true si Wallpaper Engine esta abierto: Windows sigue informando de una imagen fija que no es la que se ve.
 fn motor_de_fondos() -> bool {
     unsafe {
@@ -114,8 +121,8 @@ fn motor_de_fondos() -> bool {
 }
 
 /// Tono de la interfaz: el que indique el usuario (`tono=` en ascua.cfg, color o imagen), si no el fondo de pantalla de
-/// Windows (muestra de 12 x 12 puntos con GDI+). Con Wallpaper Engine abierto y sin tono indicado no se tine nada.
-/// Todo es local: no se guarda ni se envia nada.
+/// Windows. Con Wallpaper Engine abierto, el color de lo que de verdad se ve en el escritorio, que se mira cada minuto.
+/// De la imagen solo queda un color. Todo es local: no se guarda ni se envia nada.
 fn leer_fondo() -> bool {
     let manual = crate::config::tono();
     if manual.as_deref() == Some("none") {
@@ -135,13 +142,13 @@ fn leer_fondo() -> bool {
         Some(m) => m,
         None => {
             if motor_de_fondos() {
-                let mut hu = HUELLA.lock().unwrap_or_else(|e| e.into_inner());
-                if *hu != "motor" {
-                    *hu = "motor".to_string();
-                    drop(hu);
-                    return poner_tono(None);
-                }
-                return false;
+                PROXIMA.store(unsafe { GetTickCount64() } + ANIMADO_MS, Ordering::Relaxed);
+                let nuevo = HUELLA.lock().map_or(false, |mut h| std::mem::replace(&mut *h, "motor".into()) != "motor");
+                // Un video cambia sin parar: el color solo se mueve si el fondo es claramente otro.
+                return match unsafe { muestrear_escritorio() } {
+                    Some(t) if nuevo || otro_color(tono_actual(), t) => poner_tono(t),
+                    _ => false,
+                };
             }
             unsafe {
                 let mut buf = [0u16; 520];
@@ -184,24 +191,14 @@ fn muestrear_imagen(ruta: &str) -> Option<(f64, f64)> {
             GdipGetImageWidth(bmp, &mut ancho);
             GdipGetImageHeight(bmp, &mut alto);
             if ancho > 0 && alto > 0 {
-                let (mut sr, mut sg, mut sb, mut k) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-                for j in 0..12u32 {
-                    for i in 0..12u32 {
-                        let mut argb = 0u32;
-                        if GdipBitmapGetPixel(bmp, ((i * 2 + 1) * ancho / 24) as i32, ((j * 2 + 1) * alto / 24) as i32, &mut argb) == 0 {
-                            sr += ((argb >> 16) & 255) as f64;
-                            sg += ((argb >> 8) & 255) as f64;
-                            sb += (argb & 255) as f64;
-                            k += 1.0;
-                        }
+                let mut px = Vec::with_capacity(48 * 27);
+                for (j, i) in (0..27u32).flat_map(|j| (0..48u32).map(move |i| (j, i))) {
+                    let mut argb = 0u32;
+                    if GdipBitmapGetPixel(bmp, ((i * 2 + 1) as u64 * ancho as u64 / 96) as i32, ((j * 2 + 1) as u64 * alto as u64 / 54) as i32, &mut argb) == 0 {
+                        px.push(argb);
                     }
                 }
-                if k > 0.0 {
-                    let (h, s, _) = a_hsl(sr / k / 255.0, sg / k / 255.0, sb / k / 255.0);
-                    if s >= 0.08 {
-                        tono = Some((h, s)); // imagen casi gris: sin tinte
-                    }
-                }
+                tono = dominante(&px);
             }
             GdipDisposeImage(bmp);
         }
@@ -209,7 +206,107 @@ fn muestrear_imagen(ruta: &str) -> Option<(f64, f64)> {
         tono
     }
 }
+
+/// Color de lo que se ve en el escritorio, aunque este tapado. None si Windows no lo entrega (pantalla bloqueada, por ejemplo).
+unsafe fn muestrear_escritorio() -> Option<Option<(f64, f64)>> {
+    let h = FindWindowW(w("Progman").as_ptr(), std::ptr::null());
+    let mut r = RECT::default();
+    if h.is_null() || GetWindowRect(h, &mut r) == 0 {
+        return None;
+    }
+    let (an, al) = (r.right - r.left, r.bottom - r.top);
+    if !(64..=16_384).contains(&an) || !(64..=16_384).contains(&al) {
+        return None;
+    }
+    let mut foto = crate::lienzo::Lienzo::nuevo(an, al, 1.0)?;
+    if PrintWindow(h, foto.dc(), 2) == 0 {
+        return None; // 2: PW_RENDERFULLCONTENT, tambien lo que dibuja la tarjeta grafica
+    }
+    GdiFlush();
+    let px: Vec<u32> = (0..27).flat_map(|j| (0..48).map(move |i| (i, j))).flat_map(|(i, j)| foto.copiar(((i * 2 + 1) * an / 96) as f64, ((j * 2 + 1) * al / 54) as f64, 1.0, 1.0)).collect();
+    px.iter().any(|p| p & 0xFF_FFFF != 0).then(|| dominante(&px))
+}
+
+/// Color medio desde el que un fondo deja de ser gris: un logotipo vivo sobre negro ocupa poco, pero es lo que se ve.
+const MINIMO: f64 = 0.02;
+
+/// El color que mas se nota: el matiz con mas peso, contando mas lo vivo que lo gris, lo negro o lo blanco. Un promedio
+/// de toda la imagen daria casi siempre un marron o un gris que no esta en ella. None si la imagen no tiene color.
+fn dominante(px: &[u32]) -> Option<(f64, f64)> {
+    const CAJAS: usize = 24;
+    let mut cajas = [[0.0f64; 4]; CAJAS]; // peso, seno, coseno y saturacion
+    for p in px {
+        let (h, s, l) = a_hsl(((p >> 16) & 255) as f64 / 255.0, ((p >> 8) & 255) as f64 / 255.0, (p & 255) as f64 / 255.0);
+        let peso = s * (1.0 - (2.0 * l - 1.0).abs()); // la distancia entre el canal mayor y el menor
+        let c = &mut cajas[(h / 360.0 * CAJAS as f64) as usize % CAJAS];
+        let a = h.to_radians();
+        for (v, x) in c.iter_mut().zip([1.0, a.sin(), a.cos(), s]) {
+            *v += peso * x;
+        }
+    }
+    if cajas.iter().map(|c| c[0]).sum::<f64>() < MINIMO * px.len().max(1) as f64 {
+        return None;
+    }
+    let junto = |i: usize, k: usize| [CAJAS - 1, 0, 1].iter().map(|d| cajas[(i + d) % CAJAS][k]).sum::<f64>();
+    let i = (0..CAJAS).max_by(|a, b| junto(*a, 0).total_cmp(&junto(*b, 0)))?;
+    Some((junto(i, 1).atan2(junto(i, 2)).to_degrees().rem_euclid(360.0), (junto(i, 3) / junto(i, 0)).clamp(0.0, 1.0)))
+}
+
+fn tono_actual() -> Option<(f64, f64)> {
+    TONO_ON.load(Ordering::Relaxed).then(|| (f32::from_bits(TONO_H.load(Ordering::Relaxed)) as f64, f32::from_bits(TONO_S.load(Ordering::Relaxed)) as f64))
+}
+
+fn otro_color(antes: Option<(f64, f64)>, ahora: Option<(f64, f64)>) -> bool {
+    match (antes, ahora) {
+        (Some(a), Some(b)) => ((a.0 - b.0 + 540.0).rem_euclid(360.0) - 180.0).abs() > 20.0 || (a.1 - b.1).abs() > 0.3,
+        _ => antes.is_some() != ahora.is_some(),
+    }
+}
+
+/// Luz de un color como la percibe el ojo, de 0 a 1 (la que usan las normas de contraste).
+fn luz(c: Color) -> f64 {
+    let f = |v: u32| {
+        let x = (v & 255) as f64 / 255.0;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c >> 16) + 0.7152 * f(c >> 8) + 0.0722 * f(c)
+}
+
+/// El matiz y la saturacion pedidos con la luz `y`: asi un acento se lee igual de bien sea del color que sea.
+fn con_luz(h: f64, s: f64, y: f64) -> Color {
+    let color = |l: f64| {
+        let (r, g, b) = de_hsl(h, s, l);
+        [r, g, b].iter().fold(0, |t, v| t << 8 | ((v * 255.0).round() as u32).min(255))
+    };
+    let (mut a, mut b) = (0.0, 1.0);
+    for _ in 0..12 {
+        let m = (a + b) / 2.0;
+        if luz(color(m)) < y { a = m } else { b = m }
+    }
+    color(b)
+}
+
+/// Los ocho acentos de un tono, cada uno con la luz del naranja de Ascua al que sustituye.
+fn acentos(t: Option<(f64, f64)>) -> [Color; 8] {
+    let Some((h, s)) = t else { return BRASA };
+    let s = (s * 1.3).clamp(0.45, 0.85);
+    // Un amarillo con la luz del naranja es un verde oliva: sobre oscuro se le deja brillar mas.
+    let sol = (1.0 - (h - 58.0).abs() / 34.0).max(0.0);
+    std::array::from_fn(|i| {
+        let y = luz(BRASA[i]) + if i == 4 || i == 5 { 0.22 * sol } else { 0.0 };
+        con_luz(if i % 4 == 1 { h + 14.0 } else { h }, s, y)
+    })
+}
+
+fn acento(i: usize) -> Color {
+    match ACENTOS[i + if oscuro() { 4 } else { 0 }].load(Ordering::Relaxed) {
+        0 => BRASA[i + if oscuro() { 4 } else { 0 }],
+        c => c,
+    }
+}
+
 fn poner_tono(t: Option<(f64, f64)>) -> bool {
+    ACENTOS.iter().zip(acentos(t)).for_each(|(a, c)| a.store(c, Ordering::Relaxed));
     let (on, h, s) = match t {
         Some((h, s)) => (true, h as f32, s as f32),
         None => (false, 0.0, 0.0),
@@ -251,18 +348,12 @@ fn de_hsl(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
     (f(h / 360.0 + 1.0 / 3.0), f(h / 360.0), f(h / 360.0 - 1.0 / 3.0))
 }
 
-/// Mezcla un 20 % del tono del fondo de pantalla (mismo matiz, luminosidad de la superficie) en una superficie.
+/// La superficie con el matiz del fondo de pantalla y su misma luz: apenas tenida en oscuro, algo mas en claro, donde el
+/// color se nota menos.
 fn tinte(base: Color) -> Color {
-    if !TONO_ON.load(Ordering::Relaxed) {
-        return base;
-    }
-    let h = f32::from_bits(TONO_H.load(Ordering::Relaxed)) as f64;
-    let s = (f32::from_bits(TONO_S.load(Ordering::Relaxed)) as f64).clamp(0.25, 0.6);
-    let (r, g, b) = (((base >> 16) & 255) as f64 / 255.0, ((base >> 8) & 255) as f64 / 255.0, (base & 255) as f64 / 255.0);
-    let (_, _, l) = a_hsl(r, g, b);
-    let (tr, tg, tb) = de_hsl(h, s, l);
-    let m = |x: f64, y: f64| (((x * 0.8 + y * 0.2) * 255.0).round() as u32).min(255);
-    (m(r, tr) << 16) | (m(g, tg) << 8) | m(b, tb)
+    let Some((h, s)) = tono_actual() else { return base };
+    let y = luz(base);
+    con_luz(h, s.clamp(0.25, 0.6) * if y < 0.2 { 0.4 } else { 0.9 }, y)
 }
 
 fn c(claro: Color, osc: Color) -> Color {
@@ -279,7 +370,7 @@ fn c(claro: Color, osc: Color) -> Color {
 pub fn templar(f: [f32; 3]) -> [f32; 3] {
     let l = 255.0 * (0.2126 * (f[0] / 255.0).powf(2.2) + 0.7152 * (f[1] / 255.0).powf(2.2) + 0.0722 * (f[2] / 255.0).powf(2.2)).powf(1.0 / 2.2);
     if oscuro() {
-        let k = if l > 84.0 { 84.0 / l } else { 1.0 };
+        let k = if l > 82.0 { 82.0 / l } else { 1.0 };
         f.map(|v| v * k)
     } else {
         let k = if l < 214.0 { (214.0 - l) / (255.0 - l) } else { 0.0 };
@@ -287,8 +378,8 @@ pub fn templar(f: [f32; 3]) -> [f32; 3] {
     }
 }
 
+/// Naranja de la marca: el logotipo y los avisos de carga no cambian con el fondo.
 pub const NARANJA: Color = rgb(242, 107, 29);
-pub const AMBAR: Color = rgb(217, 119, 6);
 pub const BLANCO: Color = rgb(255, 255, 255);
 pub const CARBON_FIJO: Color = rgb(29, 24, 20);
 pub const OSCURO: Color = CARBON_FIJO;
@@ -324,8 +415,27 @@ pub fn SEC() -> Color {
 pub fn TENUE() -> Color {
     c(rgb(112, 98, 83), rgb(163, 149, 131))
 }
-pub fn NARANJA_TXT() -> Color {
-    c(rgb(184, 74, 14), rgb(255, 140, 80))
+/// Rellenos: botones, interruptores y lo elegido.
+pub fn ACENTO() -> Color {
+    acento(0)
+}
+/// Un matiz vecino, para degradados y brillos.
+pub fn ACENTO_2() -> Color {
+    acento(1)
+}
+pub fn ACENTO_TXT() -> Color {
+    acento(2)
+}
+/// Microfono en uso y en silencio: siempre acompanados de un texto o de otra forma, no solo del color.
+pub fn USO() -> Color {
+    c(rgb(21, 110, 54), rgb(74, 222, 128))
+}
+pub fn MUDO() -> Color {
+    c(rgb(176, 26, 26), rgb(250, 128, 128))
+}
+/// Franja sobre una barra del acento.
+pub fn FRANJA() -> Color {
+    acento(3)
 }
 
 #[cfg(test)]
@@ -341,15 +451,37 @@ mod pruebas {
     }
 
     fn contraste(a: Color, b: Color) -> f64 {
-        let l = |c: Color| {
-            let f = |v: u32| {
-                let x = v as f64 / 255.0;
-                if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * f((c >> 16) & 255) + 0.7152 * f((c >> 8) & 255) + 0.0722 * f(c & 255)
-        };
-        let (x, y) = (l(a), l(b));
+        let (x, y) = (luz(a), luz(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn el_color_dominante_es_el_que_se_nota() {
+        // El fondo real que lo descubrio: un logotipo magenta y naranja en medio de una pantalla negra.
+        let mut px = vec![0xFF00_0000; 960];
+        px.extend(vec![0xFFC0_20B0; 28]);
+        px.extend(vec![0xFFE0_9040; 12]);
+        let (h, _) = dominante(&px).unwrap();
+        assert!((h - 306.0).abs() < 4.0, "{h}");
+        let mut px = vec![0xFF20_2020; 700]; // casi todo gris oscuro
+        px.extend(vec![0xFF2A_A8B8; 200]);
+        px.extend(vec![0xFFC0_4030; 60]);
+        let (h, s) = dominante(&px).unwrap();
+        assert!((h - 187.0).abs() < 3.0 && s > 0.5, "{h} {s}");
+        // Los rojos estan a los dos lados del 0: no se promedian a turquesa.
+        let (h, _) = dominante(&[vec![0xFFE0_2030; 50], vec![0xFFE0_3020; 50]].concat()).unwrap();
+        assert!(h < 10.0 || h > 350.0, "{h}");
+        assert!(dominante(&[0xFF80_8080; 100]).is_none() && dominante(&[]).is_none() && dominante(&[0xFF00_0000; 9]).is_none());
+        assert!(!otro_color(Some((355.0, 0.5)), Some((5.0, 0.5))) && otro_color(Some((200.0, 0.5)), Some((230.0, 0.5))) && otro_color(None, Some((1.0, 0.5))));
+    }
+
+    /// El color de ahora del escritorio, aunque este tapado: `cargo test --release -- --ignored --nocapture color_del_escritorio`
+    #[test]
+    #[ignore = "depende del fondo de pantalla"]
+    fn color_del_escritorio() {
+        let i = std::time::Instant::now();
+        let t = unsafe { muestrear_escritorio() }.expect("escritorio");
+        println!("{t:?} en {:.0} ms; acentos {:X?}", i.elapsed().as_secs_f64() * 1000.0, acentos(t));
     }
 
     /// WCAG AA (4,5:1) de todos los textos sobre todas las superficies, en claro y oscuro y con cada tono del selector.
@@ -361,21 +493,25 @@ mod pruebas {
             let (h, s, _) = a_hsl(((v >> 16) & 255) as f64 / 255.0, ((v >> 8) & 255) as f64 / 255.0, (v & 255) as f64 / 255.0);
             tonos.push(Some((h, s.max(0.25))));
         }
+        // Y los que puede dar cualquier fondo de pantalla.
+        tonos.extend((0..36).flat_map(|k| [0.05, 1.0].map(|s| Some((k as f64 * 10.0, s)))));
         for osc in [false, true] {
             OSC.store(osc, Ordering::Relaxed);
             for t in &tonos {
                 poner_tono(*t);
-                let naranja = contraste(NARANJA_TXT(), TARJ());
-                assert!(naranja >= 4.5, "naranja sobre tarjeta, oscuro {osc}, tono {t:?}: {naranja:.2}");
+                for (n, a, b) in [("texto de acento en tarjeta", ACENTO_TXT(), TARJ()), ("boton", CARBON_FIJO, ACENTO())] {
+                    let k = contraste(a, b);
+                    assert!(k >= 4.5, "{n}, oscuro {osc}, tono {t:?}: {k:.2}");
+                }
                 for (n, f) in [("fondo", FONDO()), ("lateral", LATERAL()), ("tarjeta", TARJ())] {
-                    for (m, x) in [("texto", TEXTO()), ("secundario", SEC()), ("tenue", TENUE())] {
+                    for (m, x) in [("texto", TEXTO()), ("secundario", SEC()), ("tenue", TENUE()), ("en uso", USO()), ("en silencio", MUDO())] {
                         let k = contraste(x, f);
                         assert!(k >= 4.5, "{m} sobre {n}, oscuro {osc}, tono {t:?}: {k:.2}");
                     }
                 }
                 // Mezclador translucido: se lee aunque detras haya una ventana blanca o negra.
                 // Desplegable y gestion llevan ademas texto tenue y una capa de tarjeta o de barra lateral.
-                for (a, textos) in [(crate::mezclador::CRISTAL, vec![("texto", TEXTO()), ("secundario", SEC())]), (crate::gestion::VIDRIO, vec![("texto", TEXTO()), ("secundario", SEC()), ("tenue", TENUE())])] {
+                for (a, textos) in [(crate::mezclador::CRISTAL, vec![("texto", TEXTO()), ("secundario", SEC()), ("en silencio", MUDO())]), (crate::gestion::VIDRIO, vec![("texto", TEXTO()), ("secundario", SEC()), ("tenue", TENUE())])] {
                 let mezcla = |f: Color, d: [f32; 3]| (0..3).fold(0, |s, i| s << 8 | (((f >> (16 - 8 * i)) & 255) as f64 * a + d[i as usize] as f64 * (1.0 - a)).round() as u32);
                 // Las ocho esquinas del cubo de color: negro, blanco y los seis colores puros.
                 // Y el punto medio de cada pareja: entre dos celdas de la foto el color se interpola ya templado.

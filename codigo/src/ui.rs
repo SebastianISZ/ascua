@@ -78,7 +78,7 @@ impl Historia {
         self.0.iter_mut().for_each(Vec::clear);
     }
 }
-const RADIO: f64 = 12.0;
+const RADIO: f64 = 18.0;
 const ALFA_FONDO: f64 = 205.0;
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
@@ -102,8 +102,10 @@ fn TEXTO() -> u32 {
 fn SEC() -> u32 {
     cr(crate::tema::SEC())
 }
+/// Carga normal: el color de la interfaz, salvo que se confunda con el naranja de aviso.
 fn OK() -> u32 {
-    if crate::tema::oscuro() { cr(crate::tema::TEXTO()) } else { rgb(43, 37, 32) } // carga normal
+    let c = crate::tema::ACENTO_TXT();
+    cr(if distancia(c, crate::tema::NARANJA) > 70 { c } else { crate::tema::TEXTO() })
 }
 fn AVISO() -> u32 {
     cr(crate::tema::NARANJA) // 70 % o mas

@@ -4,7 +4,7 @@
 
 # Ascua
 
-Personalize a barra de tarefas, controle o som e veja como está seu computador. Um só programa pequeno para Windows, sem anúncios, sem contas e sem internet.
+Personalize a barra de tarefas, controle o som e o microfone, e veja como está seu computador. Um só programa pequeno para Windows, sem anúncios, sem contas e sem rastreamento.
 
 <a href="../README.md">Español</a> · <a href="README.en.md">English</a> · <b>Português</b>
 
@@ -24,10 +24,11 @@ O Ascua é um aplicativo gratuito para Windows que reúne em um só lugar o que 
 
 ## Para que serve?
 
-- **Barra de tarefas.** Oito estilos: normal, transparente, vidro, sólido, ilhas, pílulas, flutuante e abas. Os que a recortam têm uma borda fina. Tem três níveis de transparência e pode se ocultar enquanto você não a usa.
+- **Barra de tarefas.** Oito estilos: normal, transparente, vidro, sólido, ilhas, pílulas, flutuante e abas. Os que a recortam têm uma borda fina. Tem três níveis de transparência, pode se ocultar enquanto você não a usa e, se o seu Windows permitir, fica embaixo, em cima ou de lado.
+- **Ilha dinâmica.** Uma pílula com a hora que abre ao aproximar o mouse: volume, música, microfone, calendário, clima, timer, lembretes e estado do computador. Também mostra o volume quando ele muda.
 - **Painel.** Na área de trabalho, com hora, processador, memória, placa de vídeo, todos os discos, rede, bateria e os programas que mais gastam. Fica onde você quiser, em três tamanhos, e pode desenhar o último minuto.
-- **Som.** Mixer ao lado do relógio com o volume de cada aplicativo. A roda do mouse o altera e o clique do meio silencia.
-- **Aparência.** Tema claro, escuro ou o do Windows, e um tom de cor a seu gosto.
+- **Som e microfone.** Dois ícones ao lado do relógio. Um abre o volume de cada aplicativo; o outro diz quem usa seu microfone e o silencia para todos ou para um só.
+- **Aparência.** Tema claro, escuro ou o do Windows, e a cor do seu papel de parede ou a que você escolher.
 - **Perfis.** Guarde até três formas de ter o Ascua, como Trabalho e Jogo, e troque com um clique.
 - **Avisos e atalhos.** Uma notificação se o computador esquentar ou um disco encher, e atalhos de teclado. Vêm desligados.
 - **Economia.** Pausa sozinho quando algo o cobre ou há um jogo em tela cheia.
@@ -35,6 +36,7 @@ O Ascua é um aplicativo gratuito para Windows que reúne em um só lugar o que 
 ## As janelas
 
 <table>
+<tr><td width="50%" align="center"><img src="imagenes/pt/isla.webp" alt="A ilha dinâmica: volume, microfone, calendário e clima" width="100%"><br><sub>A ilha dinâmica: volume, microfone, calendário e clima</sub></td><td width="50%" align="center"><img src="imagenes/pt/barra.webp" alt="A barra de tarefas: oito estilos, posição e transparência" width="100%"><br><sub>A barra de tarefas: oito estilos, posição e transparência</sub></td></tr>
 <tr><td width="50%" align="center"><img src="imagenes/pt/piezas.webp" alt="Painel, mixer e menu da raposa" width="100%"><br><sub>Painel, mixer e menu da raposa</sub></td><td width="50%" align="center"><img src="imagenes/pt/temas.webp" alt="Tema claro e escuro" width="100%"><br><sub>Tema claro e escuro</sub></td></tr>
 <tr><td align="center"><img src="imagenes/pt/perfiles.webp" alt="Perfis" width="100%"><br><sub>Perfis</sub></td><td align="center"><img src="imagenes/pt/avisos.webp" alt="Avisos e atalhos" width="100%"><br><sub>Avisos e atalhos</sub></td></tr>
 <tr><td align="center"><img src="imagenes/pt/general.webp" alt="Idioma, inicialização e privacidade" width="100%"><br><sub>Idioma, inicialização e privacidade</sub></td><td align="center"><img src="imagenes/pt/instalador.webp" alt="O instalador" width="100%"><br><sub>O instalador</sub></td></tr>
@@ -56,7 +58,7 @@ Espanhol, inglês e português. Usa o idioma do Windows, e você pode mudá-lo e
 
 1. Baixe [**Ascua-Setup.exe**](https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-Setup.exe) e abra.
 2. Aceite a licença, clique em **Instalar** e dê a permissão que o Windows pede.
-3. Procure a raposa ao lado do relógio. Se não aparecer, está na seta de ícones ocultos.
+3. Procure a raposa ao lado do relógio. Se não aparecer, está na seta de ícones ocultos. Não vê o do som ou o do microfone? Nos ajustes, em **Som e microfone**, clique em **Deixar na barra**.
 
 > [!NOTE]
 > **O Windows pode mostrar «O Windows protegeu o seu computador» ou «Editor desconhecido».** Isso acontece com programas novos que não têm um certificado comercial pago. Se você baixou desta página, clique em **Mais informações** e depois em **Executar assim mesmo**. Você pode conferir o arquivo com os códigos de `SHA256SUMS.txt`:
@@ -73,7 +75,8 @@ O mesmo arquivo serve para atualizar e mantém seus ajustes. Para remover: Confi
 
 ## Privacidade e segurança
 
-- Não usa internet, não envia dados e não exige conta. Só guarda seus ajustes no seu computador.
+- Não exige conta e não rastreia você. Seus ajustes e lembretes ficam no seu computador.
+- Só usa internet para o clima, que vem desligado. Se você o ligar, envia ao Open-Meteo a cidade digitada e sua localização.
 - Não instala drivers, não modifica outros programas e só lê os sensores: nunca escreve neles.
 - Escrito em Rust sem bibliotecas de terceiros. O código está aqui para qualquer pessoa revisar.
 
@@ -84,6 +87,7 @@ O mesmo arquivo serve para atualizar e mantém seus ajustes. Para remover: Confi
 | Programa, painel e instalador | **Rust** (edição 2021), sem bibliotecas externas |
 | Janelas e desenho | API do Windows: Win32, GDI e DWM |
 | Som e leituras do computador | Core Audio, PDH e WMI, do Windows |
+| Clima | Dados do [Open-Meteo](https://open-meteo.com) (CC BY 4.0) |
 | Compilar e empacotar | PowerShell |
 
 ## Compilar o código

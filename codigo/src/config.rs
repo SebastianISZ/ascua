@@ -54,6 +54,12 @@ pub struct Config {
     pub ocultar: bool,
     /// Icono del mezclador de sonido junto al reloj.
     pub mezclador: bool,
+    /// Icono del microfono junto al reloj.
+    pub microfono: bool,
+    /// Isla: 0 apagada, 1 se aparta de las ventanas maximizadas, 2 siempre a la vista.
+    pub isla: u8,
+    /// 0 en el lado de la barra de tareas, 1 arriba, 2 abajo.
+    pub isla_lugar: u8,
     /// Idioma: 0 el de Windows, 1 español, 2 ingles, 3 portugues.
     pub idioma: u8,
     /// Grafica del ultimo minuto en el Mirador.
@@ -84,6 +90,9 @@ pub struct Perfil {
     pub traslucida: u8,
     pub ocultar: bool,
     pub mezclador: bool,
+    pub microfono: bool,
+    pub isla: u8,
+    pub isla_lugar: u8,
     pub graficas: bool,
     pub bateria: bool,
     pub esquina: u8,
@@ -100,6 +109,9 @@ pub const INICIAL: Config = Config {
     traslucida: 0,
     ocultar: false,
     mezclador: true,
+    microfono: true,
+    isla: 1,
+    isla_lugar: 0,
     idioma: 0,
     graficas: false,
     bateria: true,
@@ -123,13 +135,13 @@ impl Config {
     /// Como se ve Ascua ahora.
     pub fn perfil(&self) -> Perfil {
         let c = self;
-        Perfil { v: c.v, tono: c.tono, tema: c.tema, barra: c.barra, traslucida: c.traslucida, ocultar: c.ocultar, mezclador: c.mezclador, graficas: c.graficas, bateria: c.bateria, esquina: c.esquina, punto: c.punto, tamano: c.tamano }
+        Perfil { v: c.v, tono: c.tono, tema: c.tema, barra: c.barra, traslucida: c.traslucida, ocultar: c.ocultar, mezclador: c.mezclador, microfono: c.microfono, isla: c.isla, isla_lugar: c.isla_lugar, graficas: c.graficas, bateria: c.bateria, esquina: c.esquina, punto: c.punto, tamano: c.tamano }
     }
 
     /// Deja Ascua como en el perfil. Un tono propio esta escrito a mano en el archivo: no se puede cambiar desde aqui.
     pub fn usar(&mut self, p: &Perfil) {
         let tono = if p.tono == TONO_PROPIO { self.tono } else { p.tono };
-        *self = Config { v: p.v, tono, tema: p.tema, barra: p.barra, traslucida: p.traslucida, ocultar: p.ocultar, mezclador: p.mezclador, graficas: p.graficas, bateria: p.bateria, esquina: p.esquina, punto: p.punto, tamano: p.tamano, ..*self };
+        *self = Config { v: p.v, tono, tema: p.tema, barra: p.barra, traslucida: p.traslucida, ocultar: p.ocultar, mezclador: p.mezclador, microfono: p.microfono, isla: p.isla, isla_lugar: p.isla_lugar, graficas: p.graficas, bateria: p.bateria, esquina: p.esquina, punto: p.punto, tamano: p.tamano, ..*self };
     }
 }
 
@@ -172,11 +184,13 @@ fn interpretar(t: &str) -> Config {
     let t = sin_bom(t);
     let si = |k: &str| valor(t, k).as_deref() == Some("1");
     let numero = |k: &str| valor(t, k).and_then(|v| v.parse::<u8>().ok());
-    let mut c = Config { ocultar: si("ocultar"), mezclador: valor(t, "mezclador").as_deref() != Some("0"), graficas: si("graficas"), bateria: valor(t, "bateria").as_deref() != Some("0"), aviso_temp: si("aviso_temperatura"), aviso_disco: si("aviso_disco"), atajos: si("atajos"), ..INICIAL };
+    let mut c = Config { ocultar: si("ocultar"), mezclador: valor(t, "mezclador").as_deref() != Some("0"), microfono: valor(t, "microfono").as_deref() != Some("0"), graficas: si("graficas"), bateria: valor(t, "bateria").as_deref() != Some("0"), aviso_temp: si("aviso_temperatura"), aviso_disco: si("aviso_disco"), atajos: si("atajos"), ..INICIAL };
     c.temp_max = numero("temperatura_max").filter(|n| GRADOS.contains(n)).unwrap_or(c.temp_max);
     c.disco_max = numero("disco_max").filter(|n| LLENO.contains(n)).unwrap_or(c.disco_max);
     c.avisados = valor(t, "disco_avisado").and_then(|v| v.parse().ok()).unwrap_or(0);
     c.traslucida = numero("transparencia").filter(|n| (*n as usize) < OPACIDAD.len()).unwrap_or(0);
+    c.isla = numero("isla").filter(|n| *n < 3).unwrap_or(c.isla);
+    c.isla_lugar = numero("isla_lugar").filter(|n| *n < 3).unwrap_or(c.isla_lugar);
     c.tamano = numero("tamano").filter(|n| (*n as usize) < TAMANOS.len()).unwrap_or(c.tamano);
     c.punto = valor(t, "posicion").and_then(|v| {
         let (x, y) = v.split_once(',')?;
@@ -253,7 +267,7 @@ mod pruebas {
 
     #[test]
     fn lo_guardado_se_lee_igual() {
-        let mut c = Config { graficas: true, bateria: false, esquina: LIBRE, punto: Some((-1200, 40)), tamano: 2, aviso_temp: true, temp_max: 85, aviso_disco: true, disco_max: 95, avisados: 12, atajos: true, idioma: 2, barra: 4, traslucida: 2, ocultar: true, tono: 3, ..INICIAL };
+        let mut c = Config { graficas: true, bateria: false, esquina: LIBRE, punto: Some((-1200, 40)), tamano: 2, aviso_temp: true, temp_max: 85, aviso_disco: true, disco_max: 95, avisados: 12, atajos: true, idioma: 2, barra: 4, traslucida: 2, ocultar: true, tono: 3, microfono: false, isla: 2, isla_lugar: 1, ..INICIAL };
         c.v[GPU] = false;
         let juego = Config { barra: 0, tono: TONO_NINGUNO, tema: TEMA_OSCURO, mezclador: false, ..INICIAL }.perfil();
         c.perfiles = [Some(c.perfil()), None, Some(juego)];
@@ -315,7 +329,7 @@ fn aspecto(c: &Config, propio: Option<String>) -> String {
         _ => {}
     }
     // Solo se escribe lo que no es lo de siempre.
-    for (k, v, inicial) in [("barra", c.barra, INICIAL.barra), ("transparencia", c.traslucida, 0), ("mezclador", c.mezclador as u8, 1), ("ocultar", c.ocultar as u8, 0), ("graficas", c.graficas as u8, 0), ("bateria", c.bateria as u8, 1), ("esquina", c.esquina, ESQUINA), ("tamano", c.tamano, INICIAL.tamano)] {
+    for (k, v, inicial) in [("barra", c.barra, INICIAL.barra), ("transparencia", c.traslucida, 0), ("mezclador", c.mezclador as u8, 1), ("microfono", c.microfono as u8, 1), ("isla", c.isla, INICIAL.isla), ("isla_lugar", c.isla_lugar, 0), ("ocultar", c.ocultar as u8, 0), ("graficas", c.graficas as u8, 0), ("bateria", c.bateria as u8, 1), ("esquina", c.esquina, ESQUINA), ("tamano", c.tamano, INICIAL.tamano)] {
         if v != inicial {
             l(k, v.to_string());
         }

@@ -17,6 +17,8 @@ pub enum Tipo {
     Pagina(bool),
     /// De 0 a 100.
     Nivel(f64),
+    /// Para escribir; lo escrito va en el nombre.
+    Campo,
 }
 
 pub struct Item {
@@ -200,6 +202,7 @@ unsafe extern "system" fn propiedad(p: Obj, cual: i32, out: *mut Variante) -> i3
             Tipo::Opcion(_) => 50013,
             Tipo::Pagina(_) => 50019,
             Tipo::Nivel(_) => 50015,
+            Tipo::Campo => 50004,
         }),
         30005 => Variante::texto(&it.nombre),
         30008 => Variante::si(it.foco),

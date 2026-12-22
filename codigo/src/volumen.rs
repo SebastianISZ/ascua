@@ -2,7 +2,7 @@
 //! central sobre el. Windows avisa de cada cambio (tambien de los auriculares que se conectan): no se consulta nada en bucle.
 //! Los avisos llegan en un hilo de Windows y aqui solo se convierten en un mensaje para la ventana de Ascua.
 
-use crate::audio::{activar, leer_f32, leer_i32, poner_f32, poner_i32, salida, Fin, CLSID_DISPOSITIVOS, IID_DISPOSITIVOS, IID_GENERAL};
+use crate::audio::{activar, leer_f32, leer_i32, poner_f32, poner_i32, predeterminado, Fin, CLSID_DISPOSITIVOS, IID_DISPOSITIVOS, IID_GENERAL, SALIDA};
 use crate::com::*;
 use crate::win::*;
 use std::ffi::c_void;
@@ -96,7 +96,7 @@ impl Vigia {
     /// Escucha la salida de sonido predeterminada de ahora.
     pub unsafe fn conectar(&mut self) {
         self.soltar();
-        self.general = salida(&self.dispositivos).and_then(|d| activar(&d, &IID_GENERAL));
+        self.general = predeterminado(&self.dispositivos, SALIDA).and_then(|d| activar(&d, &IID_GENERAL));
         if let Some(g) = self.general.as_ref() {
             apuntar(g, 3, &OYE_VOLUMEN);
         }

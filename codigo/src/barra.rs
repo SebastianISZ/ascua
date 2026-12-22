@@ -102,13 +102,19 @@ pub unsafe fn aplicar(modo: u8) {
 pub use crate::config::OPACIDAD;
 static NIVEL: AtomicU8 = AtomicU8::new(0);
 
+/// Con cada nivel de transparencia, lo que se ve de la propia barra y la fuerza de la placa de color que va debajo (`filo.rs`).
+/// La barra queda tan tenue porque sus iconos los pone `nitidez.rs`; entre las dos suman la opacidad de `OPACIDAD`.
+pub const PLACA: [(u8, u8); 4] = [(255, 0), (77, 202), (56, 157), (38, 105)];
+
 /// Deja ver lo que hay detras de la barra. El «transparente» de Windows casi no se nota en Windows 11: lo tapa el fondo que
 /// dibuja la propia barra. Esto es una propiedad normal de la ventana y se quita igual de facil.
-pub unsafe fn opacidad(nivel: u8) {
+/// `placa`: debajo va la placa de color de `filo.rs`; sin ella la barra lleva toda la opacidad.
+pub unsafe fn opacidad(nivel: u8, placa: bool) {
     let nivel = nivel.min(OPACIDAD.len() as u8 - 1);
-    let previo = NIVEL.swap(nivel, Ordering::Relaxed);
+    let clave = nivel | (placa as u8) << 4;
+    let previo = NIVEL.swap(clave, Ordering::Relaxed);
     if nivel == 0 {
-        if previo != 0 {
+        if previo & 15 != 0 {
             opaca();
         }
         return;
@@ -119,8 +125,8 @@ pub unsafe fn opacidad(nivel: u8) {
         if falta {
             SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as i32);
         }
-        if falta || nivel != previo {
-            SetLayeredWindowAttributes(h, 0, OPACIDAD[nivel as usize], 2); // LWA_ALPHA
+        if falta || clave != previo {
+            SetLayeredWindowAttributes(h, 0, if placa { PLACA[nivel as usize].0 } else { OPACIDAD[nivel as usize] }, 2); // LWA_ALPHA
         }
     }
 }
@@ -139,7 +145,7 @@ pub unsafe fn opaca() {
 
 /// Devuelve la barra a su aspecto original (al cerrar Ascua).
 pub unsafe fn restaurar() {
-    opacidad(0);
+    opacidad(0, false);
     if APLICADO.load(Ordering::Relaxed) != NORMAL {
         aplicar(NORMAL);
     }
@@ -150,5 +156,18 @@ pub unsafe fn recuperar() {
     opaca();
     for h in barras() {
         poner(h, 0, 0);
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn la_barra_y_su_placa_suman_la_transparencia_elegida() {
+        for (total, (barra, placa)) in OPACIDAD.iter().zip(PLACA) {
+            let (a, p) = (barra as f64 / 255.0, placa as f64 / 255.0);
+            assert!((1.0 - (1.0 - a) * (1.0 - p) - *total as f64 / 255.0).abs() < 0.01, "{total}");
+        }
     }
 }

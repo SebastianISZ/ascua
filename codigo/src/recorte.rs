@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const AIRE: f64 = 4.0; // arriba y abajo de los bloques
+const AIRE: f64 = 2.0; // arriba y abajo de los bloques: los botones miden 40 de los 48 y no deben tocar la linea
 pub const RADIO: f64 = 10.0;
 
 static RECORTADA: AtomicBool = AtomicBool::new(false);
@@ -24,6 +24,26 @@ unsafe fn ventana() -> Option<(HWND, RECT)> {
 /// La barra principal, solo si esta horizontal y entera en pantalla (no la esta escondiendo Windows).
 pub unsafe fn barra() -> Option<(HWND, RECT)> {
     ventana().filter(|(_, r)| r.right - r.left > r.bottom - r.top && r.top >= 0 && r.bottom <= GetSystemMetrics(1))
+}
+
+/// Lado de la pantalla donde esta la barra, con los numeros de `posicion.rs`.
+pub unsafe fn lado() -> Option<u8> {
+    ventana().map(|(_, r)| lado_de(&r, GetSystemMetrics(0), GetSystemMetrics(1)))
+}
+
+fn lado_de(r: &RECT, an: i32, al: i32) -> u8 {
+    use crate::posicion::*;
+    match (r.right - r.left > r.bottom - r.top, (r.top + r.bottom) < al, (r.left + r.right) < an) {
+        (true, true, _) => ARRIBA,
+        (true, ..) => ABAJO,
+        (_, _, true) => IZQUIERDA,
+        _ => DERECHA,
+    }
+}
+
+/// La barra a la vista y entera, este en el lado que este.
+pub unsafe fn entera() -> Option<(HWND, RECT)> {
+    ventana().filter(|(_, r)| r.left >= 0 && r.top >= 0 && r.right <= GetSystemMetrics(0) && r.bottom <= GetSystemMetrics(1))
 }
 
 /// Aplica una region solo si la ventana no la tiene ya (el Explorador puede quitarla). Toma posesion de `r`.
@@ -61,13 +81,24 @@ pub unsafe fn aplicar(h: HWND, r: &RECT, modo: u8, bloques: &[(i32, i32)], s: f6
         DeleteObject(b);
     }
     if asoma < 1.0 {
-        let v = (alto as f64 * asoma.max(0.0)).round() as i32;
-        let c = if arriba(r) { CreateRectRgn(0, 0, ancho, v) } else { CreateRectRgn(0, alto - v, ancho, alto) };
+        let c = asomado(r, asoma);
         CombineRgn(total, total, c, RGN_AND);
         DeleteObject(c);
     }
     RECORTADA.store(true, Ordering::Relaxed);
     poner(h, total);
+}
+
+/// La parte de la franja que se ve cuando asoma la fraccion `asoma`.
+unsafe fn asomado(r: &RECT, asoma: f64) -> HGDIOBJ {
+    let (ancho, alto) = (r.right - r.left, r.bottom - r.top);
+    let v = (alto as f64 * asoma.clamp(0.0, 1.0)).round() as i32;
+    if arriba(r) { CreateRectRgn(0, 0, ancho, v) } else { CreateRectRgn(0, alto - v, ancho, alto) }
+}
+
+/// Lo que Ascua dibuja sobre la barra y debajo de ella asoma a la vez que ella.
+pub unsafe fn acompasar(h: HWND, r: &RECT, asoma: f64) {
+    poner(h, asomado(r, asoma));
 }
 
 /// Grosor del borde en px: siempre un numero entero, para que los lados rectos queden nitidos.
@@ -95,8 +126,81 @@ fn estirar(v: &RECT, antes: (i32, i32), nueva: (i32, i32)) -> Option<(i32, i32)>
     ((-40..=0).contains(&a) && (0..=40).contains(&b)).then_some((nueva.0 + a, nueva.1 + b))
 }
 
+/// Donde tiene que quedar una ventana que la barra taparia: (arriba, abajo). None si ya se puede coger por su titulo.
+/// `area`: lo que deja libre la barra; `llena`: maximizada.
+fn destapar(v: &RECT, barra: &RECT, area: &RECT, llena: bool) -> Option<(i32, i32)> {
+    let (alto, hueco, sobra) = (v.bottom - v.top, area.bottom - area.top, 10);
+    if v.left >= barra.right || v.right <= barra.left || alto <= 0 {
+        return None;
+    }
+    let nueva = if llena {
+        let m = (area.left - v.left).clamp(0, 40); // el marco de una maximizada sobresale igual por los cuatro lados
+        (area.top - m, area.bottom + m)
+    } else if arriba(barra) {
+        if v.top >= area.top || v.bottom <= barra.top {
+            return None;
+        }
+        // La que llegaba hasta abajo (acoplada a un lado) se encoge; las demas bajan enteras.
+        let llega = alto > hueco || (v.bottom - area.bottom).abs() <= sobra;
+        (area.top, if llega { v.bottom.max(area.top + 80) } else { area.top + alto })
+    } else if v.top <= area.top && v.bottom > area.bottom + sobra && v.bottom <= barra.bottom + sobra {
+        (v.top, area.bottom + (v.bottom - barra.bottom).max(0)) // acoplada a un lado, de arriba abajo
+    } else if v.top > barra.top - 24 && v.top < barra.bottom {
+        (area.bottom - alto.min(hueco), area.bottom) // el titulo quedo detras de la barra
+    } else {
+        return None;
+    };
+    (nueva != (v.top, v.bottom)).then_some(nueva)
+}
+
+/// true si `h` es una ventana de programa normal, de las que se cogen por su titulo: ni juegos a pantalla completa, ni
+/// paneles flotantes, ni piezas de Windows.
+unsafe fn de_programa(h: HWND, v: &mut RECT) -> bool {
+    let (e, ex) = (GetWindowLongW(h, GWL_STYLE) as u32, GetWindowLongW(h, GWL_EXSTYLE) as u32);
+    if IsWindowVisible(h) == 0 || IsIconic(h) != 0 || ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 || GetWindowRect(h, v) == 0 {
+        return false;
+    }
+    let (marco, titulo) = (e & WS_THICKFRAME != 0, e & WS_CAPTION == WS_CAPTION);
+    let completa = v.left <= 0 && v.top <= 0 && v.right >= GetSystemMetrics(0) && v.bottom >= GetSystemMetrics(1);
+    let centro = (v.top + v.bottom) / 2; // en otra pantalla, encima o debajo de esta, la barra no le afecta
+    (marco || titulo && !completa) && centro > 0 && centro < GetSystemMetrics(1)
+}
+
+unsafe fn sacar(h: HWND, barra: &RECT, area: &RECT) {
+    let mut v = RECT::default();
+    if de_programa(h, &mut v) {
+        if let Some((t, b)) = destapar(&v, barra, area, IsZoomed(h) != 0) {
+            SetWindowPos(h, null_mut(), v.left, t, v.right - v.left, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
+/// Con la barra fija, saca de debajo de ella la ventana `h` si su titulo quedo tapado (programas que recuerdan donde estaban
+/// cuando la barra se ocultaba). No hace nada mientras se arrastra ni con la franja cedida.
+pub unsafe fn rescatar(h: HWND) {
+    if h.is_null() || CEDIDA.load(Ordering::Relaxed) || GetAsyncKeyState(1) as u16 & 0x8000 != 0 {
+        return;
+    }
+    let (Some((_, r)), mut a) = (barra(), RECT::default()) else { return };
+    if SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut a as *mut RECT as *mut c_void, 0) != 0 && (a.top, a.bottom) == limites(&a, &r, GetSystemMetrics(1), false) {
+        sacar(h, &r, &a);
+    }
+}
+
+/// Recorre las ventanas de arriba abajo.
+unsafe fn cada_ventana(mut f: impl FnMut(HWND)) {
+    let mut h = GetTopWindow(null_mut());
+    let mut limite = 4000; // defensa ante listas de ventanas corruptas o ciclicas
+    while !h.is_null() && limite > 0 {
+        limite -= 1;
+        let sig = GetWindow(h, GW_HWNDNEXT);
+        f(h);
+        h = sig;
+    }
+}
+
 /// Cede la franja de la barra a las ventanas, o se la devuelve. Sin aviso general: con el, el Explorador lo deshace.
-/// Por eso las ventanas ya maximizadas se estiran aqui.
+/// Por eso las ventanas que llenaban el area se estiran aqui, y al devolverla ninguna queda detras de la barra.
 pub unsafe fn ceder(barra: &RECT, libre: bool) {
     if !CEDIDA.swap(libre, Ordering::Relaxed) && !libre {
         return;
@@ -106,25 +210,25 @@ pub unsafe fn ceder(barra: &RECT, libre: bool) {
         return;
     }
     let (antes, nueva) = ((a.top, a.bottom), limites(&a, barra, GetSystemMetrics(1), libre));
+    (a.top, a.bottom) = nueva;
+    if antes != nueva && SystemParametersInfoW(SPI_SETWORKAREA, 0, &mut a as *mut RECT as *mut c_void, 0) == 0 {
+        return;
+    }
+    if !libre {
+        // Aunque Windows ya hubiera devuelto la franja por su cuenta: las ventanas siguen donde estaban.
+        return cada_ventana(|h| sacar(h, barra, &a));
+    }
     if antes == nueva {
         return;
     }
-    (a.top, a.bottom) = nueva;
-    if SystemParametersInfoW(SPI_SETWORKAREA, 0, &mut a as *mut RECT as *mut c_void, 0) == 0 {
-        return;
-    }
-    let mut h = GetTopWindow(null_mut());
-    let mut limite = 4000; // defensa ante listas de ventanas corruptas o ciclicas
-    while !h.is_null() && limite > 0 {
-        limite -= 1;
+    cada_ventana(|h| {
         let mut v = RECT::default();
-        if IsZoomed(h) != 0 && IsWindowVisible(h) != 0 && IsIconic(h) == 0 && GetWindowRect(h, &mut v) != 0 && v.left < a.right && v.right > a.left {
+        if (IsZoomed(h) != 0 && IsWindowVisible(h) != 0 && IsIconic(h) == 0 && GetWindowRect(h, &mut v) != 0 || de_programa(h, &mut v)) && v.left < a.right && v.right > a.left {
             if let Some((t, b)) = estirar(&v, antes, nueva) {
                 SetWindowPos(h, null_mut(), v.left, t, v.right - v.left, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
             }
         }
-        h = GetWindow(h, GW_HWNDNEXT);
-    }
+    });
 }
 
 /// Devuelve la barra a su rectangulo completo y su franja reservada. Segura de llamar siempre: solo actua si se cambio.
@@ -138,11 +242,12 @@ pub fn restaurar() {
     }
 }
 
-/// Al arrancar: si Ascua se cerro a la fuerza con la barra recortada u oculta, la deja como la trae Windows.
-pub unsafe fn recuperar() {
+/// Si Ascua se cerro a la fuerza con la barra recortada u oculta, la deja como la trae Windows. `franja`: devolver tambien su
+/// espacio (no al arrancar con la barra oculta: se volveria a ceder enseguida y las ventanas darian un salto).
+pub unsafe fn recuperar(franja: bool) {
     if barra().is_some() && !oculta_de_windows() {
         RECORTADA.store(true, Ordering::Relaxed);
-        CEDIDA.store(true, Ordering::Relaxed);
+        CEDIDA.store(franja, Ordering::Relaxed);
         restaurar();
     }
 }
@@ -162,6 +267,12 @@ mod pruebas {
     }
 
     #[test]
+    fn se_sabe_en_que_lado_esta_la_barra() {
+        let l = |left, top, right, bottom| lado_de(&RECT { left, top, right, bottom }, 1920, 1080);
+        assert_eq!([l(0, 1032, 1920, 1080), l(0, 0, 1920, 48), l(0, 0, 48, 1080), l(1872, 0, 1920, 1080), l(0, -46, 1920, 2)], [0, 1, 2, 3, 1]);
+    }
+
+    #[test]
     fn el_area_se_cede_y_vuelve_a_su_sitio() {
         let (sup, inf) = (r(0, 0, 1920, 48), r(0, 1032, 1920, 1080));
         assert_eq!(limites(&r(0, 48, 1920, 1080), &sup, 1080, true), (0, 1080));
@@ -173,16 +284,37 @@ mod pruebas {
     #[test]
     fn cada_estilo_tiene_su_forma() {
         use crate::barra::*;
-        assert_eq!(caja(ISLAS, 48, 1.0, true), Caja { y0: 4, y1: 44, radio: 10.0 });
-        assert_eq!(caja(FLOTANTE, 60, 1.25, false), Caja { y0: 5, y1: 55, radio: 12.5 });
-        assert_eq!(caja(PILDORAS, 48, 1.0, true), Caja { y0: 4, y1: 44, radio: 20.0 }); // semicirculo completo
+        assert_eq!(caja(ISLAS, 48, 1.0, true), Caja { y0: 2, y1: 46, radio: 10.0 });
+        assert_eq!(caja(FLOTANTE, 60, 1.25, false), Caja { y0: 3, y1: 57, radio: 12.5 });
+        assert_eq!(caja(PILDORAS, 48, 1.0, true), Caja { y0: 2, y1: 46, radio: 22.0 }); // semicirculo completo
         for arriba in [true, false] {
             // Pegada a la pantalla por su lado y con aire por el otro.
             let Caja { y0, y1, radio } = caja(PESTANAS, 48, 1.0, arriba);
             let radio = radio as i32;
             assert_eq!((y0 + radio <= 0, y1 - radio >= 48), (arriba, !arriba));
-            assert_eq!(if arriba { 48 - y1 } else { y0 }, 4);
+            assert_eq!(if arriba { 48 - y1 } else { y0 }, 2);
         }
+    }
+
+    /// Lo que le paso al usuario: al fijar la barra, un programa sin maximizar se quedo con el titulo detras y sin salida.
+    #[test]
+    fn al_fijar_la_barra_ninguna_ventana_queda_detras() {
+        let (sup, area) = (r(0, 0, 1920, 48), r(0, 48, 1920, 1080));
+        assert_eq!(destapar(&r(300, 0, 1300, 700), &sup, &area, false), Some((48, 748)));
+        assert_eq!(destapar(&r(300, 30, 1300, 1000), &sup, &area, false), Some((48, 1018)));
+        assert_eq!(destapar(&r(-7, 0, 967, 1087), &sup, &area, false), Some((48, 1087))); // acoplada a la izquierda
+        assert_eq!(destapar(&r(-8, -8, 1928, 1088), &sup, &area, true), Some((40, 1088)));
+        assert_eq!(destapar(&r(0, 0, 1920, 1080), &sup, &area, true), Some((48, 1080)));
+        for bien in [r(300, 48, 1300, 700), r(300, 900, 1300, 1500), r(2000, 0, 2500, 700)] {
+            assert_eq!(destapar(&bien, &sup, &area, false), None);
+        }
+        assert_eq!(destapar(&r(-8, 40, 1928, 1088), &sup, &area, true), None);
+        // Y con la barra abajo.
+        let (inf, area) = (r(0, 1032, 1920, 1080), r(0, 0, 1920, 1032));
+        assert_eq!(destapar(&r(300, 1030, 1300, 1500), &inf, &area, false), Some((562, 1032)));
+        assert_eq!(destapar(&r(-7, 0, 967, 1087), &inf, &area, false), Some((0, 1039)));
+        assert_eq!(destapar(&r(-8, -8, 1928, 1088), &inf, &area, true), Some((-8, 1040)));
+        assert_eq!(destapar(&r(300, 500, 1300, 1060), &inf, &area, false), None); // el titulo se ve: se deja donde esta
     }
 
     #[test]

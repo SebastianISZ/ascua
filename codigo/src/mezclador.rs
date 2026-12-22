@@ -1,10 +1,11 @@
-//! Mezclador de sonido: se abre desde su icono junto al reloj, con el volumen general y el de cada aplicacion.
+//! Mezclador: se abre desde sus iconos junto al reloj, con una pestana para el sonido y otra para el microfono. Las dos son
+//! iguales: el volumen general y el de cada aplicacion.
 //! Se ve en claro o en oscuro segun el tema elegido.
 //! Abierto relee el sonido dos veces por segundo y solo repinta si algo cambio; mientras algo suena, una franja clara se
-//! mueve dentro de su barra (solo se tocan esos pixeles). Cerrado no existe.
+//! mueve al pie de su barra (solo se tocan esos pixeles). Cerrado no existe.
 
 use crate::accesible::{Item, Orden, Tipo};
-use crate::audio::Audio;
+use crate::audio::{Audio, MICRO, SALIDA};
 use crate::cristal::Cristal;
 use crate::lienzo::*;
 use crate::programa;
@@ -14,9 +15,14 @@ use std::collections::HashMap;
 use std::ptr::null_mut;
 
 const ANCHO: f64 = 360.0;
-const CABEZA: f64 = 182.0;
-const FILA: f64 = 56.0;
-const PIE: f64 = 12.0;
+const CABEZA: f64 = 198.0;
+const FILA: f64 = 50.0;
+const PIE: f64 = 10.0;
+const RADIO: f64 = 24.0;
+/// Botones de silencio, a la derecha de cada barra: x y ancho.
+const SILENCIO: (f64, f64) = (296.0, 48.0);
+/// Las dos pestanas, (x, ancho): «Micrófono» es bastante mas largo que «Sonido» en los tres idiomas.
+const VISTAS: [(f64, f64); 2] = [(16.0, 89.0), (105.0, 113.0)];
 const RELOJ: usize = 1;
 const RELECTURA_MS: u32 = 500;
 const RELOJ_PULSO: usize = 2;
@@ -27,7 +33,8 @@ pub const PASO: f32 = 0.02; // rueda del raton y flechas
 const I_VOLUMEN: u8 = 13;
 const I_SILENCIO: u8 = 14;
 const I_DISPOSITIVOS: u8 = 18;
-const CREMA: Color = rgb(255, 244, 228);
+pub const I_MICRO: u8 = 25;
+pub const I_MICRO_MUDO: u8 = 26;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Control {
@@ -35,6 +42,8 @@ pub enum Control {
     Nivel(usize),
     Mudo(usize),
     Dispositivos,
+    /// Pestana: `SALIDA` o `MICRO`.
+    Vista(u32),
 }
 
 /// Lo que la ventana pide a quien la aloja.
@@ -45,39 +54,49 @@ pub enum Pide {
     Dispositivos,
 }
 
-/// Linea de volumen de la fila `i`: x inicial, ancho y centro vertical (unidades de diseno).
-fn linea(i: usize) -> (f64, f64, f64) {
-    if i == 0 { (32.0, 296.0, 128.0) } else { (64.0, 236.0, CABEZA + (i - 1) as f64 * FILA + 38.0) }
+/// Barra de volumen de la fila `i`: x, y, ancho, alto y radio (unidades de diseno).
+fn barra(i: usize) -> (f64, f64, f64, f64, f64) {
+    if i == 0 { (16.0, 106.0, 272.0, 52.0, 18.0) } else { (16.0, CABEZA + (i - 1) as f64 * FILA, 272.0, 44.0, 14.0) }
 }
 
 /// Control bajo el punto, con `n` aplicaciones a la vista.
 fn control_en(x: f64, y: f64, n: usize) -> Option<Control> {
     let dentro = |a: f64, b: f64, w: f64, h: f64| x >= a && x < a + w && y >= b && y < b + h;
-    if dentro(222.0, 12.0, 122.0, 32.0) {
+    if dentro(228.0, 12.0, 116.0, 32.0) {
         return Some(Control::Dispositivos);
     }
+    if let Some(v) = [SALIDA, MICRO].into_iter().find(|v| dentro(VISTAS[*v as usize].0, 12.0, VISTAS[*v as usize].1, 32.0)) {
+        return Some(Control::Vista(v));
+    }
     let i = fila_en(y, n)?;
-    let (lx, lw, ly) = linea(i);
-    let (mx, my, lado) = if i == 0 { (28.0, 66.0, 40.0) } else { (308.0, ly - 28.0, 36.0) };
-    if dentro(mx, my, lado, lado) {
+    let (bx, by, bw, bh, _) = barra(i);
+    if dentro(SILENCIO.0, by, SILENCIO.1, bh) {
         Some(Control::Mudo(i))
     } else {
-        dentro(lx - 8.0, ly - 14.0, lw + 16.0, 28.0).then_some(Control::Nivel(i))
+        dentro(bx, by, bw, bh).then_some(Control::Nivel(i))
     }
 }
 
 fn fila_en(y: f64, n: usize) -> Option<usize> {
-    if (56.0..148.0).contains(&y) {
+    if (56.0..166.0).contains(&y) {
         return Some(0);
     }
     let k = (y - CABEZA) / FILA;
     (k >= 0.0 && (k as usize) < n).then(|| k as usize + 1)
 }
 
-/// Volumen que corresponde a la posicion `x` en la fila `i`, en pasos de 1 %.
-fn valor_en(x: f64, i: usize) -> f32 {
-    let (lx, lw, _) = linea(i);
-    (((x - lx) / lw).clamp(0.0, 1.0) * 100.0).round() as f32 / 100.0
+/// Volumen que corresponde a la posicion `x` de una barra, en pasos de 1 %.
+fn valor_en(x: f64) -> f32 {
+    let (bx, _, bw, ..) = barra(0);
+    (((x - bx) / bw).clamp(0.0, 1.0) * 100.0).round() as f32 / 100.0
+}
+
+/// Cuanto cambia el volumen un giro de la rueda: de 2 en 2, y de 4 en 4 si se gira rapido.
+pub fn rueda(giro: f32) -> f32 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ULTIMO: AtomicU64 = AtomicU64::new(0);
+    let ahora = unsafe { GetTickCount64() };
+    giro * PASO * if ahora - ULTIMO.swap(ahora, Ordering::Relaxed) < 60 { 2.0 } else { 1.0 }
 }
 
 /// La actividad sube de golpe y baja suave.
@@ -105,6 +124,8 @@ pub struct Mezclador {
     raton: f64,
     clave: String,
     picos: Vec<f32>,
+    /// Lo que hay debajo de cada franja de actividad.
+    bajo: Vec<Vec<u32>>,
     /// Lo que habia detras al abrir, desenfocado, y su alto en pixeles.
     cristal: Option<Cristal>,
     /// Vidrio ya compuesto y para que tema y alto vale: al mover el raton no se vuelve a calcular.
@@ -118,8 +139,8 @@ pub struct Mezclador {
 
 impl Mezclador {
     /// `area`: donde cabe; se abre centrado en `x`, pegado al borde de la barra de tareas.
-    pub unsafe fn nuevo(clase: &[u16], hinst: HANDLE, esc: f64, area: &RECT, x: i32, abajo: bool) -> Option<Mezclador> {
-        let audio = Audio::abrir()?;
+    pub unsafe fn nuevo(clase: &[u16], hinst: HANDLE, esc: f64, area: &RECT, x: i32, abajo: bool, vista: u32) -> Option<Mezclador> {
+        let audio = Audio::abrir(vista)?;
         let margen = (8.0 * esc).round() as i32;
         let tope = ((((area.bottom - area.top - 2 * margen) as f64 / esc - CABEZA - PIE) / FILA) as usize).max(1);
         let l = Lienzo::nuevo(ANCHO as i32, alto(audio.canales.len().min(tope)) as i32, esc)?;
@@ -133,7 +154,7 @@ impl Mezclador {
         // Se toma antes de mostrarse y con el alto maximo, por si aparecen mas aplicaciones con la ventana abierta.
         let foto_alto = (alto(tope) * esc).round() as i32;
         let cristal = Cristal::de_pantalla(lugar.0, if abajo { lugar.1 - foto_alto } else { lugar.1 }, l.ancho, foto_alto);
-        let mut m = Mezclador { hwnd, cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), picos: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto, esc, lugar, tope };
+        let mut m = Mezclador { hwnd, cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), picos: Vec::new(), bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto, esc, lugar, tope };
         m.dibujar();
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
@@ -142,6 +163,25 @@ impl Mezclador {
             SetTimer(hwnd, RELOJ_PULSO, PULSO_MS, null_mut());
         }
         Some(m)
+    }
+
+    /// Lo que muestra ahora.
+    pub fn vista(&self) -> u32 {
+        self.audio.flujo
+    }
+
+    pub unsafe fn poner_vista(&mut self, v: u32) {
+        self.mostrar_vista(v);
+        self.dibujar();
+    }
+
+    fn mostrar_vista(&mut self, v: u32) {
+        if v != self.vista() {
+            if let Some(a) = Audio::abrir(v) {
+                (self.audio, self.arrastre, self.clave) = (a, None, String::new());
+                self.picos.clear();
+            }
+        }
     }
 
     pub unsafe fn visible(&self) -> bool {
@@ -164,13 +204,14 @@ impl Mezclador {
     unsafe fn dibujar(&mut self) {
         let n = self.filas();
         let datos: Vec<(String, String, f32, bool)> = self.audio.canales.iter().take(n).map(|k| (k.nombre.clone(), k.ruta.clone(), k.vol, k.mudo)).collect();
-        let salida = self.audio.hay_salida();
-        let clave = format!("{:?}{:?}{:?}{:?}{}{}", self.resaltado, self.foco, datos, self.audio.estado(0), self.audio.dispositivo, FONDO());
+        let (hay, micro) = (self.audio.hay(), self.vista() == MICRO);
+        let uso = crate::microfono::Uso { hay, mudo: self.audio.mudo, apps: datos.iter().map(|d| d.0.clone()).collect() };
+        let clave = format!("{micro}{:?}{:?}{:?}{:?}{}{}", self.resaltado, self.foco, datos, self.audio.estado(0), self.audio.dispositivo, FONDO());
         if clave == self.clave {
             return;
         }
         self.clave = clave;
-        let lado = (32.0 * self.esc).round() as i32;
+        let lado = (28.0 * self.esc).round() as i32;
         for d in &datos {
             if !self.iconos.contains_key(&d.1) {
                 self.iconos.insert(d.1.clone(), programa::icono(&d.1, lado));
@@ -193,48 +234,89 @@ impl Mezclador {
                 Some(c) => l.esmerilar(c, if self.lugar.2 { (self.foto_alto - l.alto).max(0) as usize } else { 0 }, FONDO(), CRISTAL),
                 None => l.limpiar(FONDO()),
             }
-            l.brillo(340.0, 0.0, 240.0, AMBAR, 0.10);
+            l.brillo(340.0, 0.0, 240.0, ACENTO_2(), 0.10);
             self.base = (l.copiar(0.0, 0.0, ANCHO, al), sirve);
         }
-        l.texto(16.0, 12.0, "Sonido", F_SEMI20, TEXTO(), false);
-        l.rrect(222.0, 12.0, 122.0, 32.0, 10.0, CARBON(), if res == Some(Control::Dispositivos) { 0.12 } else { 0.05 });
-        l.borde(222.0, 12.0, 122.0, 32.0, 10.0, CARBON(), 0.14);
-        l.icono(I_DISPOSITIVOS, 232.0, 18.0, SEC());
-        l.texto(258.0, 20.0, "Dispositivos", F_REG12, TEXTO(), false);
-        if foco == Some(Control::Dispositivos) {
-            l.contorno(221.0, 11.0, 124.0, 34.0, 11.0, CARBON(), 2.0);
+        l.rrect(16.0, 12.0, 202.0, 34.0, 12.0, CARBON(), 0.08);
+        for (v, icono, nombre) in [(SALIDA, I_VOLUMEN, "Sonido"), (MICRO, I_MICRO, "Micrófono")] {
+            let ((x, ancho), sel) = (VISTAS[v as usize], micro == (v == MICRO));
+            if sel {
+                l.rrect(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0, ACENTO(), 0.28);
+            } else if res == Some(Control::Vista(v)) {
+                l.rrect(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0, CARBON(), 0.08);
+            }
+            let x0 = x + (ancho - l.medir(nombre, F_SEMI13) - 22.0) / 2.0;
+            l.icono(icono, x0 - 2.0, 19.0, if sel { ACENTO_TXT() } else { SEC() });
+            l.texto(x0 + 22.0, 20.0, nombre, F_SEMI13, if sel { TEXTO() } else { SEC() }, false);
+            if foco == Some(Control::Vista(v)) {
+                l.contorno(x, 12.0, ancho, 34.0, 12.0, CARBON(), 2.0);
+            }
         }
-        l.rrect(16.0, 56.0, 328.0, 92.0, 16.0, TARJ(), 0.55);
-        l.borde(16.0, 56.0, 328.0, 92.0, 16.0, NARANJA, 0.40);
-        l.rrect(28.0, 66.0, 40.0, 40.0, 12.0, NARANJA, if res == Some(Control::Mudo(0)) { 0.30 } else { 0.18 });
+        l.rrect(228.0, 12.0, 116.0, 34.0, 12.0, CARBON(), if res == Some(Control::Dispositivos) { 0.16 } else { 0.08 });
+        l.icono(I_DISPOSITIVOS, 236.0, 19.0, SEC());
+        l.texto(261.0, 21.0, "Dispositivos", F_REG12, TEXTO(), false);
+        if foco == Some(Control::Dispositivos) {
+            l.contorno(227.0, 11.0, 118.0, 36.0, 13.0, CARBON(), 2.0);
+        }
         let (vol, mudo) = self.audio.estado(0).unwrap_or((0.0, false));
-        l.icono(if mudo { I_SILENCIO } else { I_VOLUMEN }, 38.0, 76.0, NARANJA_TXT());
-        l.texto(80.0, 65.0, "Volumen general", F_SEMI14, TEXTO(), false);
-        l.texto_corto(80.0, 86.0, if salida { &self.audio.dispositivo } else { "Sin salida de sonido" }, F_REG12, SEC(), if mudo { 150.0 } else { 180.0 });
-        nivel(l, 0, vol, mudo, res, foco);
-        l.texto(24.0, 160.0, "APLICACIONES", F_REG11, SEC(), false);
+        let (titulo, debajo) = match (micro, hay) {
+            (true, _) => ("Micrófono", uso.texto()),
+            (_, true) => ("Volumen general", self.audio.dispositivo.clone()),
+            _ => ("Volumen general", "Sin salida de sonido".to_string()),
+        };
+        l.texto(20.0, 59.0, titulo, F_SEMI14, TEXTO(), false);
+        l.texto_corto(20.0, 80.0, &debajo, F_REG12, if micro && mudo { MUDO() } else { SEC() }, 320.0);
+        let cifra = |v: f32, mudo: bool| if mudo { "Silencio".to_string() } else { crate::idioma::cifra(format!("{:.0} %", v * 100.0)) };
+        // Verde: alguien escucha el microfono. Rojo: en silencio.
+        let silencio = |l: &mut Lienzo, i: usize, mudo: bool, en_uso: bool| {
+            let (_, y, _, h, r) = barra(i);
+            let (x, w) = SILENCIO;
+            let c = if mudo { MUDO() } else if en_uso { USO() } else { SEC() };
+            l.rrect(x, y, w, h, r, if mudo || en_uso { c } else { CARBON() }, if mudo || en_uso { 0.20 } else { 0.08 });
+            if res == Some(Control::Mudo(i)) {
+                l.rrect(x, y, w, h, r, CARBON(), 0.10);
+            }
+            l.icono(icono_de(micro, mudo), x + w / 2.0 - 10.0, y + h / 2.0 - 10.0, c);
+            if foco == Some(Control::Mudo(i)) || foco == Some(Control::Nivel(i)) {
+                let (x, w) = if foco == Some(Control::Mudo(i)) { (x, w) } else { (barra(i).0, barra(i).2) };
+                l.contorno(x - 2.0, y - 2.0, w + 4.0, h + 4.0, r + 2.0, TEXTO(), 2.0);
+            }
+        };
+        let b0 = barra(0);
+        crate::piezas::barra_gruesa(l, b0, vol as f64, mudo, res == Some(Control::Nivel(0)), |l, c, _| {
+            l.icono(icono_de(micro, mudo), b0.0 + 16.0, b0.1 + 16.0, if mudo { MUDO() } else { c });
+            l.texto(b0.0 + b0.2 - 16.0, b0.1 + 15.0, &cifra(vol, mudo), F_SEMI16, if mudo { MUDO() } else { c }, true);
+        });
+        silencio(l, 0, mudo, micro && n > 0);
+        l.texto(20.0, 173.0, if micro { "LO ESTÁN USANDO" } else { "APLICACIONES" }, F_REG11, SEC(), false);
         if n == 0 {
-            l.texto(24.0, CABEZA + 14.0, "Ninguna aplicación está usando el sonido", F_REG12, SEC(), false);
+            l.rrect(16.0, CABEZA, 328.0, 44.0, 14.0, CARBON(), 0.05);
+            l.texto_centrado(180.0, CABEZA + 14.0, if micro { "Ninguna aplicación está usando el micrófono" } else { "Ninguna aplicación está usando el sonido" }, F_REG12, SEC());
         }
         for (k, (nombre, ruta, vol, mudo)) in datos.iter().enumerate() {
-            let (i, y) = (k + 1, CABEZA + k as f64 * FILA);
-            if matches!(res, Some(Control::Nivel(j) | Control::Mudo(j)) if j == i) {
-                l.rrect(12.0, y + 2.0, 336.0, 52.0, 12.0, CARBON(), 0.05);
+            let i = k + 1;
+            let (x, y, w, h, r) = barra(i);
+            l.rrect(x, y, w, h, r, TARJ(), 0.62);
+            let corte = x + w * *vol as f64;
+            let vacia = l.copiar(corte, y, x + w - corte, h);
+            l.rrect(x, y, w, h, r, if *mudo { CARBON() } else { ACENTO() }, if *mudo { 0.08 } else { 0.30 });
+            l.pegar(&vacia, corte, y, x + w - corte, h);
+            if res == Some(Control::Nivel(i)) {
+                l.rrect(x, y, w, h, r, CARBON(), 0.05);
+                l.rrect((corte - 7.0).max(x + 3.0), y + 13.0, 3.0, 18.0, 1.5, if *mudo { TENUE() } else { ACENTO_TXT() }, 1.0);
             }
             if let Some(Some(v)) = self.iconos.get(ruta) {
-                l.imagen(v, lado as usize, 20.0, y + 12.0);
+                l.imagen(v, lado as usize, x + 8.0, y + 8.0);
             } else {
-                l.rrect(20.0, y + 12.0, 32.0, 32.0, 8.0, CARBON(), 0.10);
-                l.icono(I_VOLUMEN, 26.0, y + 18.0, SEC());
+                l.rrect(x + 8.0, y + 8.0, 28.0, 28.0, 8.0, CARBON(), 0.10);
+                l.icono(icono_de(micro, false), x + 12.0, y + 12.0, SEC());
             }
-            l.texto_corto(64.0, y + 5.0, nombre, F_SEMI13, TEXTO(), 172.0);
-            nivel(l, i, *vol, *mudo, res, foco);
-            if res == Some(Control::Mudo(i)) {
-                l.rrect(308.0, y + 10.0, 36.0, 36.0, 10.0, CARBON(), 0.09);
-            }
-            l.icono(if *mudo { I_SILENCIO } else { I_VOLUMEN }, 316.0, y + 18.0, if *mudo { NARANJA_TXT() } else { SEC() });
+            l.texto_corto(x + 46.0, y + 12.0, nombre, F_SEMI13, TEXTO(), 150.0);
+            l.texto(x + w - 14.0, y + 13.0, &cifra(*vol, *mudo), F_REG12, if *mudo { MUDO() } else { SEC() }, true);
+            silencio(l, i, *mudo, micro);
         }
-        l.finalizar(16.0);
+        l.finalizar(RADIO);
+        self.bajo = (0..=n).map(|i| self.l.copiar(20.0, pie(i), 264.0, 3.0)).collect();
         self.pintar_picos();
         self.mostrar();
     }
@@ -257,14 +339,13 @@ impl Mezclador {
     }
 
     fn pintar_picos(&mut self) {
-        let claro = if oscuro() { 0xFFE3C8 } else { 0x9C3D08 };
-        for i in 0..self.picos.len().min(self.filas() + 1) {
-            let (x, w, y) = linea(i);
+        for i in 0..self.picos.len().min(self.bajo.len()) {
+            let ((x, _, w, ..), y) = (barra(i), pie(i));
+            self.l.pegar(&self.bajo[i], 20.0, y, 264.0, 3.0);
             let Some((v, false)) = self.audio.estado(i) else { continue };
-            let (ini, fin) = (x + 3.0, x + w * v as f64 - 8.0);
+            let (ini, fin) = (x + 16.0, x + w * v as f64 - 12.0);
             if fin > ini {
-                self.l.franja(ini, fin, y - 2.0, 4.0, NARANJA);
-                self.l.franja(ini, ini + (fin - ini) * self.picos[i] as f64, y - 2.0, 4.0, claro);
+                self.l.franja(ini, ini + (fin - ini) * self.picos[i] as f64, y, 3.0, if i == 0 { FRANJA() } else { ACENTO() });
             }
         }
     }
@@ -287,19 +368,21 @@ impl Mezclador {
         let mut v = Vec::new();
         for i in 0..=self.filas() {
             let Some((vol, mudo)) = self.audio.estado(i) else { continue };
-            let nombre = if i == 0 { t("Volumen general") } else { t(&self.audio.canales[i - 1].nombre) };
-            let (x, w, y) = linea(i);
-            v.push(Item { id: id_de(Control::Nivel(i)), nombre: nombre.to_string(), tipo: Tipo::Nivel((vol as f64 * 100.0).round()), lugar: sitio(x - 8.0, y - 14.0, w + 16.0, 28.0), foco: self.foco == Some(Control::Nivel(i)) });
-            let (x, y, lado) = if i == 0 { (28.0, 66.0, 40.0) } else { (308.0, y - 28.0, 36.0) };
-            v.push(Item { id: id_de(Control::Mudo(i)), nombre: format!("{}: {nombre}", t("Silenciar")), tipo: Tipo::Interruptor(mudo), lugar: sitio(x, y, lado, lado), foco: false });
+            let nombre = if i == 0 { t(if self.vista() == MICRO { "Micrófono" } else { "Volumen general" }) } else { t(&self.audio.canales[i - 1].nombre) };
+            let (x, y, w, h, _) = barra(i);
+            v.push(Item { id: id_de(Control::Nivel(i)), nombre: nombre.to_string(), tipo: Tipo::Nivel((vol as f64 * 100.0).round()), lugar: sitio(x, y, w, h), foco: self.foco == Some(Control::Nivel(i)) });
+            v.push(Item { id: id_de(Control::Mudo(i)), nombre: format!("{}: {nombre}", t("Silenciar")), tipo: Tipo::Interruptor(mudo), lugar: sitio(SILENCIO.0, y, SILENCIO.1, h), foco: false });
         }
-        v.push(Item { id: id_de(Control::Dispositivos), nombre: t("Dispositivos de sonido").to_string(), tipo: Tipo::Boton, lugar: sitio(222.0, 12.0, 122.0, 32.0), foco: self.foco == Some(Control::Dispositivos) });
+        v.push(Item { id: id_de(Control::Dispositivos), nombre: t("Dispositivos de sonido").to_string(), tipo: Tipo::Boton, lugar: sitio(228.0, 12.0, 116.0, 32.0), foco: self.foco == Some(Control::Dispositivos) });
+        for (k, nombre) in [(SALIDA, "Sonido"), (MICRO, "Micrófono")] {
+            v.push(Item { id: id_de(Control::Vista(k)), nombre: t(nombre).to_string(), tipo: Tipo::Pagina(self.vista() == k), lugar: sitio(VISTAS[k as usize].0, 12.0, VISTAS[k as usize].1, 32.0), foco: self.foco == Some(Control::Vista(k)) });
+        }
         (t("Mezclador de sonido").to_string(), v)
     }
 
     /// Lo que pide un lector de pantalla.
     pub unsafe fn hacer(&mut self, id: i32, o: Orden) -> Pide {
-        let Some(c) = (0..=self.filas()).flat_map(|i| [Control::Nivel(i), Control::Mudo(i)]).chain([Control::Dispositivos]).find(|c| id_de(*c) == id) else { return Pide::Nada };
+        let Some(c) = (0..=self.filas()).flat_map(|i| [Control::Nivel(i), Control::Mudo(i)]).chain([Control::Dispositivos, Control::Vista(SALIDA), Control::Vista(MICRO)]).find(|c| id_de(*c) == id) else { return Pide::Nada };
         let pide = match (o, c) {
             (Orden::Poner(v), Control::Nivel(i)) => {
                 self.audio.poner_volumen(i, v as f32 / 100.0);
@@ -329,6 +412,7 @@ impl Mezclador {
     fn activar(&mut self, c: Control) -> Pide {
         match c {
             Control::Dispositivos => return Pide::Dispositivos,
+            Control::Vista(v) => self.mostrar_vista(v),
             Control::Mudo(i) | Control::Nivel(i) => {
                 if let Some((_, m)) = self.audio.estado(i) {
                     self.audio.poner_mudo(i, !m);
@@ -338,16 +422,12 @@ impl Mezclador {
         Pide::Nada
     }
 
-    /// Siguiente control del teclado: General, aplicaciones y Dispositivos, en circulo.
+    /// Siguiente control del teclado, en circulo: volumenes, Dispositivos y pestanas.
     fn siguiente(&self, atras: bool) -> Control {
-        let n = self.filas() + 2;
-        let ahora = match self.foco {
-            Some(Control::Nivel(i)) | Some(Control::Mudo(i)) => i.min(n - 2),
-            Some(Control::Dispositivos) => n - 1,
-            None => return Control::Nivel(0),
-        };
-        let k = (ahora + if atras { n - 1 } else { 1 }) % n;
-        if k == n - 1 { Control::Dispositivos } else { Control::Nivel(k) }
+        let orden: Vec<Control> = (0..=self.filas()).map(Control::Nivel).chain([Control::Dispositivos, Control::Vista(SALIDA), Control::Vista(MICRO)]).collect();
+        let foco = self.foco.map(|f| if let Control::Mudo(i) = f { Control::Nivel(i) } else { f });
+        let Some(k) = foco.and_then(|f| orden.iter().position(|c| *c == f)) else { return orden[0] };
+        orden[(k + if atras { orden.len() - 1 } else { 1 }) % orden.len()]
     }
 
     /// Mensajes de su ventana. None: que lo resuelva Windows.
@@ -369,7 +449,7 @@ impl Mezclador {
             WM_MOUSEMOVE => {
                 self.raton = y;
                 match self.arrastre {
-                    Some(i) => self.audio.poner_volumen(i, valor_en(x, i)),
+                    Some(i) => self.audio.poner_volumen(i, valor_en(x)),
                     None => self.resaltado = control_en(x, y, self.filas()),
                 }
                 let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.hwnd, dwHoverTime: 0 };
@@ -382,7 +462,7 @@ impl Mezclador {
                     Some(Control::Nivel(i)) => {
                         self.arrastre = Some(i);
                         SetCapture(self.hwnd);
-                        self.audio.poner_volumen(i, valor_en(x, i));
+                        self.audio.poner_volumen(i, valor_en(x));
                     }
                     Some(c) => pide = self.activar(c),
                     None => {}
@@ -401,7 +481,7 @@ impl Mezclador {
             WM_MOUSEWHEEL => {
                 let giro = (wp >> 16) as u16 as i16 as f32 / 120.0;
                 if let Some(i) = fila_en(self.raton, self.filas()) {
-                    self.mover(i, giro * PASO);
+                    self.mover(i, rueda(giro));
                 }
             }
             WM_KEYDOWN => match (wp, self.foco) {
@@ -432,8 +512,18 @@ impl Drop for Mezclador {
 fn id_de(c: Control) -> i32 {
     match c {
         Control::Dispositivos => 1,
+        Control::Vista(v) => 100_000 + v as i32,
         Control::Nivel(i) => i as i32 * 2 + 2,
         Control::Mudo(i) => i as i32 * 2 + 3,
+    }
+}
+
+fn icono_de(micro: bool, mudo: bool) -> u8 {
+    match (micro, mudo) {
+        (true, true) => I_MICRO_MUDO,
+        (true, _) => I_MICRO,
+        (_, true) => I_SILENCIO,
+        _ => I_VOLUMEN,
     }
 }
 
@@ -441,27 +531,10 @@ fn alto(n: usize) -> f64 {
     CABEZA + n.max(1) as f64 * FILA + PIE
 }
 
-/// Cifra y barra de volumen de una fila. Silenciada pierde el naranja y lo dice con palabras, no solo con color.
-fn nivel(l: &mut Lienzo, i: usize, v: f32, mudo: bool, res: Option<Control>, foco: Option<Control>) {
-    let (x, w, y) = linea(i);
-    let cifra = if mudo { "Silencio".to_string() } else { crate::idioma::cifra(format!("{:.0} %", v * 100.0)) };
-    if i == 0 {
-        l.texto(332.0, 66.0, &cifra, F_SEMI20, TEXTO(), true);
-    } else {
-        l.texto(x + w, y - 32.0, &cifra, F_REG12, SEC(), true);
-    }
-    let c = if mudo { TENUE() } else { NARANJA };
-    l.rrect(x, y - 3.0, w, 6.0, 3.0, TRAZO(), 0.8);
-    l.rrect(x, y - 3.0, (w * v as f64).max(6.0), 6.0, 3.0, c, 1.0);
-    let p = x + w * v as f64;
-    if res == Some(Control::Nivel(i)) {
-        l.rrect(p - 12.0, y - 12.0, 24.0, 24.0, 12.0, c, 0.24);
-    }
-    l.circulo(p, y, 8.0, c);
-    l.circulo(p, y, 3.0, CREMA);
-    if foco == Some(Control::Nivel(i)) {
-        l.contorno(x - 10.0, y - 12.0, w + 20.0, 24.0, 12.0, CARBON(), 2.0);
-    }
+/// Altura de la franja de actividad de la fila `i`.
+fn pie(i: usize) -> f64 {
+    let (_, y, _, h, _) = barra(i);
+    y + h - if i == 0 { 9.0 } else { 6.0 }
 }
 
 #[cfg(test)]
@@ -471,15 +544,16 @@ mod pruebas {
     #[test]
     fn cada_control_esta_donde_se_dibuja() {
         assert_eq!(control_en(282.0, 28.0, 5), Some(Control::Dispositivos));
-        assert_eq!(control_en(48.0, 86.0, 5), Some(Control::Mudo(0)));
+        assert_eq!((control_en(40.0, 28.0, 5), control_en(190.0, 28.0, 5)), (Some(Control::Vista(SALIDA)), Some(Control::Vista(MICRO))));
+        assert_eq!(control_en(320.0, 130.0, 5), Some(Control::Mudo(0)));
         assert_eq!(control_en(200.0, 128.0, 5), Some(Control::Nivel(0)));
         for i in 1..=5 {
-            let (x, w, y) = linea(i);
-            assert_eq!(control_en(x + w, y, 5), Some(Control::Nivel(i)));
-            assert_eq!(control_en(326.0, y - 10.0, 5), Some(Control::Mudo(i)));
+            let (x, y, w, h, _) = barra(i);
+            assert_eq!((control_en(x, y, 5), control_en(x + w - 1.0, y + h - 1.0, 5)), (Some(Control::Nivel(i)), Some(Control::Nivel(i))));
+            assert_eq!(control_en(326.0, y + 10.0, 5), Some(Control::Mudo(i)));
         }
-        assert_eq!(control_en(200.0, linea(3).2, 2), None, "filas que no existen no responden");
-        assert_eq!(control_en(200.0, 165.0, 5), None);
+        assert_eq!(control_en(200.0, barra(3).1 + 9.0, 2), None, "filas que no existen no responden");
+        assert_eq!(control_en(200.0, 180.0, 5), None);
     }
 
     #[test]
@@ -496,7 +570,7 @@ mod pruebas {
         unsafe {
             let clase = w("STATIC");
             let a = RECT { left: 0, top: 48, right: 1920, bottom: 1080 };
-            let mut m = Mezclador::nuevo(&clase, null_mut(), 1.0, &a, 1700, false).expect("mezclador");
+            let mut m = Mezclador::nuevo(&clase, null_mut(), 1.0, &a, 1700, false, SALIDA).expect("mezclador");
             m.picos = vec![0.6; m.filas() + 1];
             let (an, al) = (m.l.ancho as usize, m.l.alto as usize);
             let mut fin: Vec<Vec<u32>> = Vec::new();
@@ -541,11 +615,11 @@ mod pruebas {
         for (tema, nombre) in [(crate::config::TEMA_OSCURO, "oscuro"), (crate::config::TEMA_CLARO, "claro")] {
             crate::tema::elegir(tema);
             crate::tema::refrescar();
-            let mut audio = Audio::abrir().expect("sonido");
+            let mut audio = Audio::abrir(SALIDA).expect("sonido");
             audio.de_muestra(salida, nombres);
             let cristal = Some(Cristal::reducir(&crate::idioma::detras(an, al, 1536, 66), an as usize, al as usize));
             let l = Lienzo::nuevo(an, al, 1.0).unwrap();
-            let mut m = Mezclador { hwnd: null_mut(), cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), picos: vec![0.6, 0.7, 0.5, 0.2, 0.0], cristal, base: (Vec::new(), (0, 0)), foto_alto: al, esc: 1.0, lugar: (0, 0, false), tope: 8 };
+            let mut m = Mezclador { hwnd: null_mut(), cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), picos: vec![0.6, 0.7, 0.5, 0.2, 0.0], bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto: al, esc: 1.0, lugar: (0, 0, false), tope: 8 };
             unsafe { m.dibujar() };
             let px = m.l.copiar(0.0, 0.0, an as f64, al as f64);
             assert_eq!(px.len(), (an * al) as usize);
@@ -556,7 +630,6 @@ mod pruebas {
 
     #[test]
     fn el_raton_da_volumenes_de_cero_a_cien() {
-        assert_eq!((valor_en(-50.0, 0), valor_en(900.0, 0), valor_en(180.0, 0)), (0.0, 1.0, 0.5));
-        assert_eq!((valor_en(64.0, 2), valor_en(300.0, 2)), (0.0, 1.0));
+        assert_eq!((valor_en(-50.0), valor_en(900.0), valor_en(152.0), valor_en(16.0), valor_en(288.0)), (0.0, 1.0, 0.5, 0.0, 1.0));
     }
 }

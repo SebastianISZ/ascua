@@ -7,9 +7,11 @@
 #![windows_subsystem = "windows"]
 
 mod accesible;
+mod agenda;
 mod arranque;
 mod avisos;
 mod bandeja;
+mod clima;
 mod config;
 mod cristal;
 mod cubierta;
@@ -25,10 +27,16 @@ mod audio;
 mod com;
 mod disco;
 mod hwinfo;
+mod isla;
 mod islas;
 mod mezclador;
+mod microfono;
+mod musica;
+mod nitidez;
 mod ocultar;
+mod piezas;
 mod placa;
+mod posicion;
 mod procesos;
 mod programa;
 mod recorte;
@@ -61,6 +69,9 @@ const ID_SALIR: usize = 2;
 const ID_PLACA: usize = 3;
 const ID_MEZCLADOR: usize = 4;
 const ID_DISPOSITIVOS: usize = 5;
+const ID_MICRO: usize = 6;
+const ID_ISLA: usize = 7;
+const ID_SILENCIAR: usize = 8;
 /// Y los dos siguientes: uno por perfil.
 const ID_PERFIL: usize = 10;
 const NOVEDADES: &str = "https://github.com/SebastianISZ/ascua/releases/latest";
@@ -73,6 +84,10 @@ const TIC_NORMAL: u32 = 1000;
 const TIC_CONGELADO: u32 = 2000;
 const MSG_GESTION: u32 = WM_APP + 2;
 const MSG_ISLAS: u32 = WM_APP + 3;
+const MSG_ICONOS: u32 = WM_APP + 5;
+const MSG_MICRO: u32 = WM_APP + 6;
+// Dos avisos con el mismo numero se pisan: el icono del volumen llego a dejar de actualizarse por eso.
+const _: () = assert!(volumen::CAMBIO != MSG_ICONOS && volumen::CAMBIO != MSG_MICRO && volumen::CAMBIO > MSG_ISLAS);
 /// Tras abrir o cerrar un programa la barra se anima: se relee unas cuantas veces seguidas y se para.
 const RELOJ_ISLAS: usize = 2;
 const RAFAGA_MS: u32 = 250;
@@ -84,6 +99,8 @@ const RELOJ_CORTINA: usize = 5;
 /// Los avisos de volumen llegan a rafagas: el icono se redibuja una vez cuando pasan.
 const RELOJ_SONIDO: usize = 6;
 const SONIDO_MS: u32 = 60;
+/// Barra transparente: cada cuanto se miran sus iconos para dejarlos nitidos.
+const RELOJ_ICONOS: usize = 7;
 
 struct Estado {
     lector: datos::Lector,
@@ -108,8 +125,18 @@ struct Estado {
     /// Lo que muestra ahora el icono del mezclador: barras y texto.
     sonido: Option<(bandeja::Nivel, String)>,
     volumen: Option<volumen::Vigia>,
-    /// Zona del icono mientras se escucha la rueda del raton sobre el.
-    rueda: Option<RECT>,
+    /// Quien usa el microfono; el icono y la isla lo cuentan.
+    micro: Option<microfono::Vigia>,
+    icono_micro: HANDLE,
+    /// Lo que muestra ahora el icono del microfono; None: no esta puesto.
+    voz: Option<(bandeja::Voz, String)>,
+    /// Icono sobre el que se escucha la rueda del raton, y su zona.
+    rueda: Option<(u32, RECT)>,
+    isla: Option<isla::Isla>,
+    /// Ultimo volumen conocido: la isla solo ensena los cambios.
+    volumen_visto: Option<(f32, bool)>,
+    /// Lecturas para la pagina Equipo de la isla: solo existe mientras se mira.
+    lector_isla: Option<datos::Lector>,
     mezclador: Option<mezclador::Mezclador>,
     congelado: bool,
     esc: f64,
@@ -118,7 +145,15 @@ struct Estado {
     flyout: Option<Ventana>,
     gestion: Option<Ventana>,
     islas: Option<islas::Islas>,
+    /// La barra de tareas esta a la izquierda o a la derecha.
+    vertical: bool,
+    /// Hasta entonces se esta moviendo de lado: no se toca.
+    mudanza: u64,
+    /// Los bloques en que esta partida la barra ahora (vacio: entera).
+    bloques: Vec<(i32, i32)>,
+    gancho: HANDLE,
     filo: Option<filo::Filo>,
+    iconos: Option<nitidez::Nitidez>,
     oculta: Option<ocultar::Ocultar>,
     guardia: guardia::Guardia,
     msg_shell: u32,
@@ -144,6 +179,18 @@ struct Mover {
 }
 
 static mut ESTADO: Option<Estado> = None;
+
+impl Estado {
+    /// Estilo de la barra que se aplica: a un lado de la pantalla no se parte en bloques.
+    fn modo(&self) -> u8 {
+        if self.vertical && barra::recortada(self.cfg.barra) { barra::NORMAL } else { self.cfg.barra }
+    }
+
+    /// true si Ascua esconde la barra: a un lado de la pantalla, no.
+    fn esconde(&self) -> bool {
+        self.cfg.ocultar && !self.vertical
+    }
+}
 
 unsafe fn estado() -> Option<&'static mut Estado> {
     (*std::ptr::addr_of_mut!(ESTADO)).as_mut()
@@ -245,7 +292,7 @@ unsafe fn hora_y_fecha(t: &SYSTEMTIME) -> (String, String) {
 
 /// Crea o quita la barra en islas segun el modo elegido. Al quitarla, la barra de Windows recupera su forma.
 unsafe fn ajustar_islas(e: &mut Estado) {
-    let quiere = barra::en_bloques(e.cfg.barra);
+    let quiere = barra::en_bloques(e.modo());
     if quiere && e.islas.is_none() {
         e.islas = Some(islas::Islas::nueva(e.hwnd, MSG_ISLAS));
         RegisterShellHookWindow(e.hwnd);
@@ -254,37 +301,42 @@ unsafe fn ajustar_islas(e: &mut Estado) {
         KillTimer(e.hwnd, RELOJ_ISLAS);
         e.islas = None;
     }
-    if e.cfg.ocultar && e.oculta.is_none() {
-        e.oculta = ocultar::Ocultar::nueva(&w(CLASE_BORDE), e.hinst, Some(ventana_activa));
+    if e.esconde() && e.oculta.is_none() {
+        e.oculta = ocultar::Ocultar::nueva(&w(CLASE_BORDE), e.hinst);
         if e.oculta.is_some() {
             SetTimer(e.hwnd, RELOJ_VIGIA, ocultar::VIGIA_MS, null_mut()); // asomada: se guarda sola si no se usa
         }
-    } else if !e.cfg.ocultar && e.oculta.is_some() {
+    } else if !e.esconde() && e.oculta.is_some() {
         for r in RELOJ_BORDE..=RELOJ_CORTINA {
             KillTimer(e.hwnd, r);
         }
         e.oculta = None;
         recorte::restaurar(); // y colocar_barra vuelve a poner las islas si tocan
     }
-    if barra::recortada(e.cfg.barra) != e.filo.is_some() {
+    if barra::recortada(e.modo()) != e.filo.is_some() {
         e.filo = if e.filo.is_none() { Some(filo::Filo::nuevo(&w(CLASE_BORDE), e.hinst)) } else { None };
     }
-    let tocada = barra::recortada(e.cfg.barra) || e.cfg.traslucida > 0 || e.oculta.is_some();
+    if (e.cfg.traslucida > 0) != e.iconos.is_some() {
+        KillTimer(e.hwnd, RELOJ_ICONOS);
+        e.iconos = (e.cfg.traslucida > 0).then(|| nitidez::Nitidez::nueva(&w(CLASE_BORDE), e.hinst, e.hwnd, MSG_ICONOS));
+    }
+    let tocada = barra::recortada(e.modo()) || e.cfg.traslucida > 0 || e.oculta.is_some();
     e.guardia.ajustar(tocada);
-    if !barra::recortada(e.cfg.barra) && e.oculta.is_none() {
+    if !barra::recortada(e.modo()) && e.oculta.is_none() {
         recorte::restaurar();
     }
 }
 
-/// true si el desplegable o el mezclador estan abiertos: la barra de la que cuelgan no se guarda.
+/// true si el desplegable, el mezclador o la isla estan abiertos: la barra de la que cuelgan no se guarda.
 unsafe fn colgando(e: &Estado) -> bool {
-    e.flyout.as_ref().map_or(false, |v| IsWindowVisible(v.hwnd) != 0) || e.mezclador.as_ref().map_or(false, |m| m.visible())
+    e.flyout.as_ref().map_or(false, |v| IsWindowVisible(v.hwnd) != 0) || e.mezclador.as_ref().map_or(false, |m| m.visible()) || e.isla.as_ref().map_or(false, |i| i.abierta)
 }
 
 /// Hace asomar la barra oculta y empieza a vigilar cuando se puede volver a guardar.
 unsafe fn asomar(e: &mut Estado) {
     let Some(o) = e.oculta.as_mut().filter(|o| !o.asomada) else { return };
     o.asomar();
+    GetAsyncKeyState(1); // los clics de antes no cuentan
     if let Some(i) = e.islas.as_ref() {
         i.pedir();
     }
@@ -312,52 +364,206 @@ unsafe fn mover_cortina(e: &mut Estado) -> bool {
     fin
 }
 
-/// Windows avisa de que cambio la ventana activa: Inicio y los paneles de la barra la hacen asomar.
+/// Windows avisa de que cambio la ventana activa: Inicio y los paneles de la barra la hacen asomar. Con la barra fija, la
+/// ventana que llega no se queda con el titulo detras de ella.
 unsafe extern "system" fn ventana_activa(_: HANDLE, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
     if let Some(e) = estado().filter(|e| e.oculta.is_some()) {
         if ocultar::abre_la_barra(h) {
             asomar(e);
         }
         colocar_barra(e); // al entrar o salir de pantalla completa no se espera al tic
+    } else {
+        recorte::rescatar(h);
+        if let Some(e) = estado() {
+            colocar_isla(e);
+        }
+    }
+}
+
+/// Mantiene nitidos los iconos de la barra transparente mientras se ve (`visible`: entera y quieta).
+unsafe fn cuidar_iconos(e: &mut Estado, visible: Option<(HWND, RECT)>) {
+    let modo = e.modo();
+    let Some(n) = e.iconos.as_mut() else { return };
+    let Some((h, r)) = visible else {
+        if std::mem::take(&mut n.ritmo) > 0 {
+            KillTimer(e.hwnd, RELOJ_ICONOS);
+        }
+        return n.ocultar();
+    };
+    let alto = r.bottom - r.top;
+    let zonas = if e.bloques.is_empty() {
+        vec![RECT { left: e.vertical as i32, top: !e.vertical as i32, right: r.right - r.left - e.vertical as i32, bottom: alto - !e.vertical as i32 }] // sin la linea de la propia barra
+    } else {
+        recorte::caja(modo, alto, e.esc, recorte::arriba(&r)).enteros(&e.bloques, alto, recorte::grosor(e.esc))
+    };
+    let ritmo = n.pedir(nitidez::Pedido { barra: h as usize, sitio: (r.left, r.top, r.right, r.bottom), zonas });
+    if ritmo != n.ritmo {
+        n.ritmo = ritmo;
+        SetTimer(e.hwnd, RELOJ_ICONOS, ritmo, null_mut());
     }
 }
 
 /// Ajusta forma, visibilidad y espacio de la barra a como este ahora.
 unsafe fn colocar_barra(e: &mut Estado) {
-    if !barra::recortada(e.cfg.barra) && e.oculta.is_none() {
+    formar_barra(e);
+    colocar_isla(e);
+}
+
+unsafe fn formar_barra(e: &mut Estado) {
+    if GetTickCount64() < e.mudanza {
         return;
     }
-    let tapada = cubierta::pantalla_completa();
+    if !barra::recortada(e.modo()) && e.oculta.is_none() {
+        e.bloques.clear();
+        if e.iconos.is_some() {
+            cuidar_iconos(e, recorte::entera().filter(|_| !cubierta::pantalla_completa()));
+        }
+        return;
+    }
+    let tapada = cubierta::pantalla_completa() && !ocultar::abre_la_barra(GetForegroundWindow());
     let Some((h, r)) = recorte::barra() else {
         if let Some(f) = e.filo.as_mut() {
             f.ocultar();
         }
+        cuidar_iconos(e, None);
         return recorte::restaurar();
     };
+    let modo = e.modo();
     if let Some(o) = e.oculta.as_mut() {
+        if tapada && !o.oculta() {
+            o.cerrar(); // asomada al empezar un juego o un video, se quedaria encima
+            recorte::aplicar(h, &r, modo, &[], e.esc, 0.0);
+        }
         o.colocar_zona(&r, tapada);
     }
     if let Some(f) = e.filo.as_mut().filter(|_| tapada) {
         f.ocultar();
     }
     if tapada {
+        cuidar_iconos(e, None);
         return; // con un juego a pantalla completa la barra no se ve: no se trabaja
     }
     let (asoma, guardada) = e.oculta.as_ref().map_or((1.0, false), |o| (o.asoma(), o.oculta()));
-    let modo = e.cfg.barra;
+    let modo = e.modo();
     let bloques = match e.islas.as_mut() {
         Some(i) => i.bloques(h, &r, e.esc, modo, guardada),
         None if modo == barra::FLOTANTE => islas::entera(&r, e.esc),
         None => Vec::new(),
     };
     recorte::aplicar(h, &r, modo, &bloques, e.esc, asoma);
+    e.bloques.clone_from(&bloques);
     if let Some(f) = e.filo.as_mut() {
-        // Mientras la barra se desliza no hay bordes: dura una decima de segundo.
-        if asoma < 1.0 { f.ocultar() } else { f.poner(h, &r, filo::Trazo { caja: recorte::caja(modo, r.bottom - r.top, e.esc, recorte::arriba(&r)), bloques, grosor: recorte::grosor(e.esc), opacidad: barra::OPACIDAD[e.cfg.traslucida as usize % 4], oscura: tema::barra_oscura() }) }
+        let caja = recorte::caja(modo, r.bottom - r.top, e.esc, recorte::arriba(&r));
+        f.poner(h, &r, filo::Trazo { caja, bloques, grosor: recorte::grosor(e.esc), nivel: e.cfg.traslucida, tinte: tema::color_barra(), oscura: tema::barra_oscura() }, asoma);
+    }
+    if let Some(n) = e.iconos.as_mut().filter(|_| asoma > 0.0) {
+        n.acompasar(h, &r, asoma);
+    }
+    if asoma <= 0.0 || asoma >= 1.0 {
+        cuidar_iconos(e, (asoma > 0.0).then_some((h, r)));
     }
     if e.oculta.is_some() {
         recorte::ceder(&r, true);
     }
+}
+
+/// Aire entre la isla y la barra o el borde de la pantalla, sin escala.
+const AIRE_ISLA: f64 = 8.0;
+
+/// Pone la isla junto a la barra (o en el lado elegido) y la aparta si estorba.
+unsafe fn colocar_isla(e: &mut Estado) {
+    if (e.cfg.isla > 0) != e.isla.is_some() {
+        if let Some(i) = e.isla.take() {
+            drop(i); // fuera del estado: al destruirse, Windows vuelve a llamar aqui
+            return;
+        }
+        e.isla = isla::Isla::nueva(&e.clase_gui, e.hinst, e.esc);
+        if let Some((i, m)) = e.isla.as_mut().zip(e.micro.as_ref()) {
+            i.microfono(m.uso());
+        }
+    }
+    let Some(i) = e.isla.as_mut() else { return };
+    let franja = recorte::barra();
+    let abajo = match e.cfg.isla_lugar {
+        1 => false,
+        2 => true,
+        _ => franja.map_or(false, |(_, r)| !recorte::arriba(&r)), // con la barra a un lado, arriba
+    };
+    let asoma = e.oculta.as_ref().map_or(1.0, |o| o.asoma());
+    // La barra solo empuja a la isla si las dos estan en el mismo lado.
+    let hueco = franja.filter(|(_, r)| recorte::arriba(r) != abajo).map_or(0.0, |(_, r)| (r.bottom - r.top) as f64 * asoma) + AIRE_ISLA * e.esc;
+    let (m, a) = (lugar::pantalla(None), area_trabajo());
+    let borde = if abajo { m.bottom - hueco.round() as i32 } else { m.top + hueco.round() as i32 };
+    let mut s = isla::Sitio { centro: (a.left + a.right) / 2, borde, abajo, visible: !cubierta::pantalla_completa() };
+    if s.visible && e.cfg.isla == 1 && !i.reclama() && (e.oculta.is_none() || asoma <= 0.0) {
+        s.visible = !cubierta::ocupa(GetForegroundWindow(), &i.lugar(&s));
+    }
+    i.colocar(s);
+}
+
+/// Un tic de la isla: hora, avisos y, si se esta mirando, las cifras del equipo.
+unsafe fn latido_isla(e: &mut Estado) {
+    let visible = !cubierta::pantalla_completa();
+    let Some(i) = e.isla.as_mut() else { return };
+    let avisos = i.latido(visible);
+    if i.en_equipo() {
+        const QUE: [bool; 6] = [true, true, true, true, true, false];
+        match e.lector_isla.as_mut() {
+            Some(l) => {
+                let m = l.muestrear(QUE);
+                i.equipo(isla::Equipo { cpu: m.cpu_total, grados: m.cpu_temp, memoria: m.mem_usada as f64 * 100.0 / m.mem_total.max(1) as f64, gpu: m.gpu, disco: m.discos.first().map_or(0.0, |d| d.lleno()), red: m.red_baja + m.red_sube });
+            }
+            None => {
+                e.lector_isla = datos::Lector::nuevo().ok();
+                if let Some(l) = e.lector_isla.as_mut() {
+                    l.cebar(QUE); // la primera cifra llega en el tic siguiente
+                }
+            }
+        }
+    } else if e.lector_isla.take().is_some() {
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+    for (a, b) in avisos {
+        bandeja::avisar(e.hwnd, e.icono_g, &a, &b);
+    }
+}
+
+/// Lo que la isla pide al tocarla.
+unsafe fn atender_isla(p: isla::Pide) {
+    match p {
+        isla::Pide::Nada => {}
+        isla::Pide::Volumen(v) => {
+            if let Some(e) = estado() {
+                if let Some(s) = e.volumen.as_ref() {
+                    s.mover(v);
+                }
+            }
+        }
+        isla::Pide::Micro => {
+            if let Some(m) = estado().and_then(|e| e.micro.as_ref()) {
+                m.repasar();
+            }
+        }
+        isla::Pide::Menu => menu_contextual(bandeja::ASCUA),
+    }
+}
+
+/// Lleva la barra a otro lado de la pantalla. Antes se le devuelve su forma: con el recorte de una barra horizontal, la
+/// vertical saldria cortada.
+unsafe fn mover_barra(e: &mut Estado, lado: u8) {
+    if recorte::lado() == Some(lado) {
+        return;
+    }
+    e.mudanza = GetTickCount64() + 2500;
+    if let Some(f) = e.filo.as_mut() {
+        f.ocultar();
+    }
+    cuidar_iconos(e, None);
+    e.oculta = None;
+    e.bloques.clear();
+    recorte::restaurar();
+    barra::restaurar();
+    posicion::poner(lado);
 }
 
 /// Mide y dibuja el panel; presenta solo si algo visible cambio.
@@ -431,7 +637,7 @@ unsafe fn tick() {
     // Con el tema sincronizado, el modo sigue al de Windows: si cambio, se repinta todo.
     if tema::refrescar() {
         e.pintor.invalidar();
-        e.sonido_en_bandeja = false; // el altavoz es blanco o negro segun la barra
+        (e.sonido_en_bandeja, e.voz) = (false, None); // son blancos o negros segun la barra
         if let Some(v) = e.gestion.as_mut() {
             v.clave = None;
         }
@@ -439,19 +645,24 @@ unsafe fn tick() {
             v.clave = None;
         }
     }
-    barra::aplicar(e.cfg.barra);
-    barra::opacidad(e.cfg.traslucida);
-    ajustar_islas(e);
+    if ahora >= e.mudanza {
+        e.vertical = recorte::lado().map_or(e.vertical, |l| l >= posicion::IZQUIERDA);
+        barra::aplicar(e.modo());
+        barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
+        ajustar_islas(e);
+    }
+    recorte::rescatar(GetForegroundWindow());
     if !e.en_bandeja {
         e.en_bandeja = bandeja::anadir(e.hwnd, bandeja::ASCUA, e.icono, "Ascua");
     }
     ajustar_sonido(e);
+    ajustar_micro(e);
     let mut liberado = false;
     if e.mezclador.as_ref().map_or(false, |v| !v.visible() && ahora.saturating_sub(v.cierre_ms) > 1000) {
         drop(e.mezclador.take());
         liberado = true;
     }
-    prioridad(e.oculta.is_some() || e.mezclador.is_some());
+    prioridad(e.oculta.is_some() || e.mezclador.is_some() || e.isla.as_ref().map_or(false, |i| i.abierta));
     if e.flyout.as_ref().map_or(false, |v| IsWindowVisible(v.hwnd) == 0 && ahora.saturating_sub(v.cierre_ms) > 1000) {
         drop(e.flyout.take()); // se saca del estado antes de soltarla: al destruirse, Windows vuelve a llamar aqui
         liberado = true;
@@ -480,6 +691,7 @@ unsafe fn tick() {
         e.cons_raw.clear();
     }
     revisar_avisos(e, ahora);
+    latido_isla(e);
     if e.moviendo.as_ref().map_or(false, |m| m.agarre.is_none() && ahora - m.desde > MOVER_MS) {
         acabar_mover(e, false);
     }
@@ -570,13 +782,15 @@ unsafe fn renovar(antes: Config) {
         tema::releer();
         tema::refrescar();
         e.sonido_en_bandeja &= !e.cfg.mezclador; // el altavoz puede cambiar de color
+        e.voz = None;
     }
     if antes.v[config::MIRADOR] != e.cfg.v[config::MIRADOR] {
         mostrar_mirador(e);
     }
     ajustar_sonido(e);
-    barra::aplicar(e.cfg.barra);
-    barra::opacidad(e.cfg.traslucida);
+    ajustar_micro(e);
+    barra::aplicar(e.modo());
+    barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
     ajustar_islas(e);
     colocar_barra(e);
     e.lector.cebar(e.cfg.secciones());
@@ -633,7 +847,8 @@ unsafe fn pintar_gui(e: &mut Estado, gestion: bool) {
         // Cada pagina consulta solo lo que muestra.
         let ctx = gestion::Contexto {
             pagina: v.pagina,
-            abajo: barra_abajo(),
+            lado: recorte::lado().unwrap_or(posicion::ABAJO),
+            movible: if gestion && v.pagina == gestion::P_BARRA { posicion::disponible() } else { None },
             placa: gestion && v.pagina == gestion::P_RENDIMIENTO && equipo::placa_asus(),
             sensores: gestion && v.pagina == gestion::P_RENDIMIENTO && placa::leer().cpu_temp > 0.0,
             arranque: if gestion && v.pagina == gestion::P_GENERAL { arranque::leer() } else { Default::default() },
@@ -686,16 +901,19 @@ unsafe fn ocultar_flyout(e: &mut Estado) {
 
 /// Pone o quita el icono del mezclador segun la configuracion.
 unsafe fn ajustar_sonido(e: &mut Estado) {
+    let quiere = e.cfg.mezclador || e.cfg.isla > 0;
+    if quiere && e.volumen.is_none() {
+        e.volumen = volumen::Vigia::nueva(e.hwnd);
+        e.volumen_visto = e.volumen.as_ref().and_then(|v| v.estado());
+    } else if !quiere && e.volumen.is_some() {
+        drop(e.volumen.take());
+    }
     if e.cfg.mezclador && !e.sonido_en_bandeja {
-        if e.volumen.is_none() {
-            e.volumen = volumen::Vigia::nueva(e.hwnd);
-        }
         e.sonido = None;
         mostrar_volumen(e);
     } else if !e.cfg.mezclador && e.sonido_en_bandeja {
         bandeja::quitar(e.hwnd, bandeja::SONIDO);
         e.sonido_en_bandeja = false;
-        drop(e.volumen.take());
     }
 }
 
@@ -726,17 +944,57 @@ unsafe fn mostrar_volumen(e: &mut Estado) {
     }
 }
 
+/// Pone o quita el icono del microfono y la vigilancia de quien lo usa.
+unsafe fn ajustar_micro(e: &mut Estado) {
+    let quiere = e.cfg.microfono || e.cfg.isla > 0;
+    if quiere != e.micro.is_some() {
+        e.micro = quiere.then(|| microfono::Vigia::nueva(e.hwnd, MSG_MICRO));
+    }
+    if e.cfg.microfono && e.voz.is_none() {
+        mostrar_micro(e);
+    } else if !e.cfg.microfono && !e.icono_micro.is_null() {
+        bandeja::quitar(e.hwnd, bandeja::MICRO);
+        DestroyIcon(std::mem::replace(&mut e.icono_micro, null_mut()));
+        e.voz = None;
+    }
+}
+
+/// Lleva a su icono si el microfono esta en uso o en silencio; no hace nada si ya lo muestra.
+unsafe fn mostrar_micro(e: &mut Estado) {
+    let Some(uso) = e.micro.as_ref().filter(|_| e.cfg.microfono).map(|m| m.uso()) else { return };
+    let voz = if uso.mudo { bandeja::Voz::Muda } else if uso.apps.is_empty() { bandeja::Voz::Libre } else { bandeja::Voz::EnUso };
+    let nuevo = (voz, format!("{}: {}\n{}", idioma::t("Micrófono"), uso.texto(), idioma::t("Clic: gestionar\nClic central: silenciar")));
+    if e.voz.as_ref() == Some(&nuevo) {
+        return;
+    }
+    let viejo = e.icono_micro;
+    if viejo.is_null() || e.voz.as_ref().map(|v| v.0) != Some(voz) {
+        e.icono_micro = bandeja::crear_icono_micro(GetSystemMetrics(SM_CXSMICON).clamp(16, 64), tema::barra_oscura(), voz);
+        DestroyIcon(viejo);
+    }
+    // Si el Explorador no lo acepta se vuelve a intentar en el tic siguiente.
+    e.voz = bandeja::anadir(e.hwnd, bandeja::MICRO, e.icono_micro, &nuevo.1).then_some(nuevo);
+}
+
+/// Silencia o abre todos los microfonos.
+unsafe fn alternar_micro() {
+    microfono::alternar();
+    if let Some(m) = estado().and_then(|e| e.micro.as_ref()) {
+        m.repasar();
+    }
+}
+
 /// Abre una carpeta o una pagina de Configuracion.
 unsafe fn abrir(que: &str) {
     ShellExecuteW(null_mut(), w("open").as_ptr(), w(que).as_ptr(), std::ptr::null(), std::ptr::null(), 1);
 }
 
-/// Abre el mezclador centrado en `x` (sin ella, donde esta el raton); si ya esta abierto, lo cierra.
-unsafe fn alternar_mezclador(x: Option<i32>) {
+/// Abre el mezclador centrado en `x` (sin ella, donde esta el raton) en la pestana `vista`; si ya esta abierto, lo cierra.
+unsafe fn alternar_mezclador(x: Option<i32>, vista: u32) {
     let Some(e) = estado() else { return };
     if let Some(m) = e.mezclador.as_mut() {
         if m.visible() {
-            return m.ocultar();
+            return if m.vista() == vista { m.ocultar() } else { m.poner_vista(vista) };
         }
         if GetTickCount64().saturating_sub(m.cierre_ms) < 300 {
             return; // el clic que lo cerro al perder el foco no debe reabrirlo
@@ -751,7 +1009,7 @@ unsafe fn alternar_mezclador(x: Option<i32>) {
     let a = area_libre(e);
     // Abierto desde el desplegable, este sigue a la vista: que no salga en el vidrio.
     let fly = e.flyout.as_ref().map_or(null_mut(), |v| v.hwnd);
-    let nuevo = |e: &Estado| mezclador::Mezclador::nuevo(&e.clase_gui, e.hinst, e.esc, &a, p.x, barra_abajo());
+    let nuevo = |e: &Estado| mezclador::Mezclador::nuevo(&e.clase_gui, e.hinst, e.esc, &a, p.x, barra_abajo(), vista);
     e.mezclador = match cristal::sin(&[fly], || nuevo(e)) {
         Some(m) => m,
         None => {
@@ -1001,6 +1259,7 @@ unsafe fn aplicar(a: Accion) {
             idioma::elegir(i);
             e.pintor.invalidar();
             mostrar_volumen(e);
+            mostrar_micro(e);
             tick();
             if let Some(e) = estado() {
                 refrescar_gui(e);
@@ -1013,7 +1272,7 @@ unsafe fn aplicar(a: Accion) {
             }
             e.cfg.barra = m;
             config::guardar(&e.cfg);
-            barra::aplicar(m);
+            barra::aplicar(e.modo());
             ajustar_islas(e);
             colocar_barra(e);
             if let Some(v) = e.gestion.as_mut() {
@@ -1025,7 +1284,7 @@ unsafe fn aplicar(a: Accion) {
             let Some(e) = estado() else { return };
             e.cfg.traslucida = i;
             config::guardar(&e.cfg);
-            barra::opacidad(i);
+            barra::opacidad(i, barra::recortada(e.modo()));
             ajustar_islas(e);
             colocar_barra(e);
             refrescar_gui(e);
@@ -1050,9 +1309,63 @@ unsafe fn aplicar(a: Accion) {
             e.cfg.mezclador = !e.cfg.mezclador;
             config::guardar(&e.cfg);
             ajustar_sonido(e);
+            if e.cfg.mezclador {
+                bandeja::a_la_vista(&[bandeja::SONIDO]);
+            }
             refrescar_gui(e);
         }
-        Accion::AbrirMezclador => alternar_mezclador(None),
+        Accion::Micro => {
+            let Some(e) = estado() else { return };
+            e.cfg.microfono = !e.cfg.microfono;
+            config::guardar(&e.cfg);
+            ajustar_micro(e);
+            if e.cfg.microfono {
+                bandeja::a_la_vista(&[bandeja::MICRO]);
+            }
+            refrescar_gui(e);
+        }
+        Accion::Isla(_) | Accion::IslaLugar(_) => {
+            let Some(e) = estado() else { return };
+            match a {
+                Accion::Isla(i) => e.cfg.isla = i,
+                Accion::IslaLugar(i) => e.cfg.isla_lugar = i,
+                _ => {}
+            }
+            config::guardar(&e.cfg);
+            ajustar_sonido(e);
+            ajustar_micro(e);
+            colocar_isla(e);
+            latido_isla(e);
+            refrescar_gui(e);
+        }
+        Accion::VerIsla(p) => {
+            if estado().map_or(false, |e| e.cfg.isla == 0) {
+                aplicar(Accion::Isla(config::INICIAL.isla));
+            }
+            if let Some(i) = estado().and_then(|e| e.isla.as_mut()) {
+                i.abrir(Some(p), true);
+            }
+            if let Some(e) = estado() {
+                colocar_isla(e);
+            }
+        }
+        Accion::Lado(l) => {
+            let Some(e) = estado() else { return };
+            mover_barra(e, l);
+            refrescar_gui(e);
+        }
+        Accion::AbrirMezclador => alternar_mezclador(None, audio::SALIDA),
+        Accion::AbrirMicro => alternar_mezclador(None, audio::MICRO),
+        Accion::Fijar => {
+            let Some(e) = estado() else { return };
+            // Un icono que no esta puesto no se puede fijar: se encienden los dos.
+            (e.cfg.mezclador, e.cfg.microfono) = (true, true);
+            config::guardar(&e.cfg);
+            ajustar_sonido(e);
+            ajustar_micro(e);
+            bandeja::a_la_vista(&[bandeja::SONIDO, bandeja::MICRO]);
+            refrescar_gui(e);
+        }
         Accion::Dispositivos => abrir("ms-settings:sound"),
         Accion::Sensores => activar_sensores(),
         Accion::Arranque => {
@@ -1101,16 +1414,24 @@ unsafe fn activar_sensores() {
     ShellExecuteW(null_mut(), w("runas").as_ptr(), w(&ayudante.to_string_lossy()).as_ptr(), w(&pid).as_ptr(), std::ptr::null(), 0);
 }
 
-unsafe fn menu_contextual(sonido: bool) {
-    let (hwnd, mezcla) = match estado() {
-        Some(e) => (e.hwnd, e.cfg.mezclador),
+/// Menu del clic derecho; `icono`: el de la bandeja donde se pulso.
+unsafe fn menu_contextual(icono: u32) {
+    let sonido = icono != bandeja::ASCUA;
+    let (hwnd, cfg, mudo) = match estado() {
+        Some(e) => (e.hwnd, e.cfg, e.micro.as_ref().map_or(false, |m| m.uso().mudo)),
         None => return,
     };
     let menu = CreatePopupMenu();
     if sonido {
         AppendMenuW(menu, MF_STRING, ID_DISPOSITIVOS, w(idioma::t("Dispositivos de sonido")).as_ptr());
     }
-    AppendMenuW(menu, if mezcla { MF_CHECKED } else { MF_STRING }, ID_MEZCLADOR, w(idioma::t("Mezclador de sonido junto al reloj")).as_ptr());
+    if icono == bandeja::MICRO {
+        AppendMenuW(menu, if mudo { MF_CHECKED } else { MF_STRING }, ID_SILENCIAR, w(idioma::t("Silenciar el micrófono")).as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+    }
+    for (id, si, nombre) in [(ID_MEZCLADOR, cfg.mezclador, "Mezclador de sonido junto al reloj"), (ID_MICRO, cfg.microfono, "Micrófono junto al reloj"), (ID_ISLA, cfg.isla > 0, "Isla dinámica")] {
+        AppendMenuW(menu, if si { MF_CHECKED } else { MF_STRING }, id, w(idioma::t(nombre)).as_ptr());
+    }
     AppendMenuW(menu, MF_STRING, ID_GESTION, w(idioma::t("Abrir gestión")).as_ptr());
     if equipo::placa_asus() && placa::leer().cpu_temp <= 0.0 {
         AppendMenuW(menu, MF_STRING, ID_PLACA, w(idioma::t("Activar sensores de la placa (pide permiso)")).as_ptr());
@@ -1136,6 +1457,9 @@ unsafe fn menu_contextual(sonido: bool) {
         ID_PLACA => activar_sensores(),
         ID_DISPOSITIVOS => aplicar(Accion::Dispositivos),
         ID_MEZCLADOR => aplicar(Accion::Mezclador),
+        ID_MICRO => aplicar(Accion::Micro),
+        ID_ISLA => aplicar(Accion::Isla(if cfg.isla > 0 { 0 } else { config::INICIAL.isla })),
+        ID_SILENCIAR => alternar_micro(),
         i if (ID_PERFIL..ID_PERFIL + config::PERFILES).contains(&i) => aplicar(Accion::UsarPerfil((i - ID_PERFIL) as u8)),
         _ => {}
     }
@@ -1144,21 +1468,25 @@ unsafe fn menu_contextual(sonido: bool) {
 unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) -> isize {
     if let Some(e) = estado() {
         if m == e.msg_barra && m != 0 {
-            e.sonido_en_bandeja = false;
+            (e.sonido_en_bandeja, e.voz) = (false, None);
             e.en_bandeja = bandeja::anadir(h, bandeja::ASCUA, e.icono, "Ascua"); // el Explorador se reinicio: volver a poner el icono
             // La barra es otra ventana, sin forma ni color: se le devuelven ya, sin esperar al tic.
-            barra::aplicar(e.cfg.barra);
-            barra::opacidad(e.cfg.traslucida);
+            barra::aplicar(e.modo());
+            barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
             if let Some(i) = e.islas.as_ref() {
                 i.pedir();
             }
             colocar_barra(e);
+            recorte::rescatar(GetForegroundWindow());
             return 0;
         }
         // Aviso de Windows: ventana creada (1) o cerrada (2). Cambiar de ventana no mueve los botones.
         if m == e.msg_shell && m != 0 && e.islas.is_some() {
             if matches!(wp, 1 | 2) && e.oculta.as_ref().map_or(true, |o| !o.oculta()) {
                 e.rafaga = RAFAGA;
+                if let Some(n) = e.iconos.as_mut() {
+                    n.animar();
+                }
                 SetTimer(h, RELOJ_ISLAS, RAFAGA_MS, null_mut());
             }
             return 0;
@@ -1212,8 +1540,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
                 1 => aplicar(Accion::Alt(config::MIRADOR)),
                 2 => {
                     // Junto a su icono si se ve; si no, en la esquina de la bandeja.
-                    let x = bandeja::rect_sonido(h).map_or(GetSystemMetrics(0), |r| (r.left + r.right) / 2);
-                    alternar_mezclador(Some(x));
+                    let x = bandeja::rect(h, bandeja::SONIDO).map_or(GetSystemMetrics(0), |r| (r.left + r.right) / 2);
+                    alternar_mezclador(Some(x), audio::SALIDA);
                 }
                 3 => {
                     let Some(c) = estado().map(|e| e.cfg) else { return 0 };
@@ -1223,6 +1551,15 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
                         aplicar(Accion::UsarPerfil(i as u8));
                     }
                 }
+                4 => {
+                    if let Some(i) = estado().and_then(|e| e.isla.as_mut()) {
+                        if i.abierta { i.cerrar() } else { i.abrir(None, true) }
+                    }
+                    if let Some(e) = estado() {
+                        colocar_isla(e);
+                    }
+                }
+                5 => alternar_micro(),
                 _ => {}
             }
             0
@@ -1231,6 +1568,27 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             KillTimer(h, RELOJ_SONIDO);
             if let Some(e) = estado() {
                 mostrar_volumen(e);
+                let ahora = e.volumen.as_ref().and_then(|v| v.estado());
+                if let (Some(a), Some((v, mudo)), Some(i)) = (e.volumen_visto, ahora, e.isla.as_mut()) {
+                    if ((a.0 * 100.0).round(), a.1) != ((v * 100.0).round(), mudo) {
+                        i.volumen(v, mudo);
+                        colocar_isla(e);
+                    }
+                }
+                e.volumen_visto = ahora;
+            }
+            0
+        }
+        WM_TIMER if wp == RELOJ_ICONOS => {
+            if let Some(e) = estado() {
+                let visible = recorte::entera().filter(|_| e.oculta.as_ref().map_or(true, |o| o.asoma() >= 1.0));
+                cuidar_iconos(e, visible);
+            }
+            0
+        }
+        MSG_ICONOS => {
+            if let Some((n, (h, _))) = estado().and_then(|e| e.iconos.as_mut()).filter(|n| n.ritmo > 0).zip(recorte::entera()) {
+                n.presentar(h);
             }
             0
         }
@@ -1248,7 +1606,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         WM_TIMER if (RELOJ_BORDE..=RELOJ_CORTINA).contains(&wp) => {
             let Some(e) = estado() else { return 0 };
-            let franja = recorte::barra().map(|b| b.1);
+            let franja = recorte::barra();
             let mut parar = true;
             let abierta = colgando(e);
             if let Some(o) = e.oculta.as_mut().filter(|_| wp == RELOJ_BORDE) {
@@ -1256,13 +1614,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             }
             if let Some(o) = e.oculta.as_mut() {
                 match (wp, franja) {
-                    (RELOJ_BORDE, Some(r)) => {
+                    (RELOJ_BORDE, Some((_, r))) => {
                         if o.en_borde(&r) {
                             asomar(e);
                         }
                     }
-                    (RELOJ_VIGIA, Some(r)) => {
-                        parar = o.guardar(&r, abierta);
+                    (RELOJ_VIGIA, Some((b, r))) => {
+                        parar = o.guardar(b, &r, &e.bloques, abierta);
                         if parar {
                             SetTimer(h, RELOJ_CORTINA, ocultar::CUADRO_MS, null_mut());
                         }
@@ -1290,15 +1648,17 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         bandeja::CALLBACK => {
             match (lp as u32) & 0xFFFF {
-                WM_LBUTTONUP if wp as u32 == bandeja::SONIDO => alternar_mezclador(None),
+                WM_LBUTTONUP if wp as u32 == bandeja::SONIDO => alternar_mezclador(None, audio::SALIDA),
+                WM_LBUTTONUP if wp as u32 == bandeja::MICRO => alternar_mezclador(None, audio::MICRO),
+                WM_MBUTTONUP if wp as u32 == bandeja::MICRO => alternar_micro(),
                 WM_MBUTTONUP if wp as u32 == bandeja::SONIDO => {
                     if let Some(v) = estado().and_then(|e| e.volumen.as_ref()) {
                         v.alternar_mudo();
                     }
                 }
-                WM_MOUSEMOVE if wp as u32 == bandeja::SONIDO => {
-                    if let Some(e) = estado().filter(|e| e.rueda.is_none()) {
-                        e.rueda = bandeja::rect_sonido(h);
+                WM_MOUSEMOVE if matches!(wp as u32, bandeja::SONIDO | bandeja::MICRO) => {
+                    if let Some(e) = estado().filter(|e| e.rueda.map_or(true, |r| r.0 != wp as u32)) {
+                        e.rueda = bandeja::rect(h, wp as u32).map(|r| (wp as u32, r));
                         if e.rueda.is_some() {
                             bandeja::oir_rueda(h, true);
                         }
@@ -1309,7 +1669,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
                     abrir_gestion();
                     aplicar(Accion::Pagina(gestion::P_AVISOS));
                 }
-                WM_RBUTTONUP => menu_contextual(wp as u32 == bandeja::SONIDO),
+                WM_RBUTTONUP => menu_contextual(wp as u32),
                 _ => {}
             }
             0
@@ -1318,12 +1678,17 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             if let Some(e) = estado() {
                 let mut p = POINT::default();
                 GetCursorPos(&mut p);
-                if e.rueda.map_or(true, |r| p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom) {
+                if e.rueda.map_or(true, |(_, r)| p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom) {
                     e.rueda = None;
                     bandeja::oir_rueda(h, false);
-                } else if let (Some(v), g) = (e.volumen.as_ref(), bandeja::giro(lp)) {
-                    if g != 0.0 {
-                        v.mover(g * mezclador::PASO);
+                } else {
+                    let g = mezclador::rueda(bandeja::giro(lp));
+                    if g != 0.0 && e.rueda.map(|r| r.0) == Some(bandeja::MICRO) {
+                        if let Some(mut a) = audio::Audio::abrir(audio::MICRO).filter(|a| a.hay()) {
+                            a.poner_volumen(0, a.vol + g);
+                        }
+                    } else if let Some(v) = e.volumen.as_ref().filter(|_| g != 0.0) {
+                        v.mover(g);
                     }
                 }
             }
@@ -1336,6 +1701,16 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             SetTimer(h, RELOJ_SONIDO, SONIDO_MS, null_mut());
             0
         }
+        MSG_MICRO => {
+            if let Some(e) = estado() {
+                mostrar_micro(e);
+                if let Some((i, m)) = e.isla.as_mut().zip(e.micro.as_ref()) {
+                    i.microfono(m.uso());
+                }
+                colocar_isla(e);
+            }
+            0
+        }
         MSG_GESTION => {
             abrir_gestion();
             0
@@ -1346,17 +1721,23 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
                 acabar_mover(e, false);
                 colocar_panel(e);
                 recolocar_ventanas(e);
+                colocar_isla(e);
             }
             0
         }
         WM_CLOSE => {
             barra::restaurar();
             if let Some(e) = estado() {
+                UnhookWinEvent(e.gancho);
                 e.islas = None;
                 e.filo = None;
+                e.iconos = None;
                 e.oculta = None;
+                e.micro = None;
+                drop(e.isla.take());
             }
             recorte::restaurar();
+            microfono::soltar();
             KillTimer(h, 1);
             DestroyWindow(h);
             0
@@ -1364,6 +1745,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         WM_DESTROY => {
             bandeja::quitar(h, bandeja::ASCUA);
             bandeja::quitar(h, bandeja::SONIDO);
+            bandeja::quitar(h, bandeja::MICRO);
             PostQuitMessage(0);
             0
         }
@@ -1379,7 +1761,7 @@ unsafe extern "system" fn proc_borde(h: HWND, m: u32, wp: usize, lp: isize) -> i
             // Una sola espera aunque el raton siga moviendose por el borde: cada SetTimer la empezaria de nuevo.
             if let Some(e) = estado() {
                 if e.oculta.as_mut().map_or(false, |o| !std::mem::replace(&mut o.esperando, true)) {
-                    SetTimer(e.hwnd, RELOJ_BORDE, ocultar::ESPERA_MS, null_mut());
+                    SetTimer(e.hwnd, RELOJ_BORDE, ocultar::espera(), null_mut());
                 }
             }
             0
@@ -1395,6 +1777,9 @@ unsafe fn leer_controles(h: HWND) -> Option<(String, Vec<accesible::Item>)> {
     let e = estado()?;
     if let Some(m) = e.mezclador.as_ref().filter(|m| m.hwnd == h) {
         return Some(m.accesible());
+    }
+    if let Some(i) = e.isla.as_ref().filter(|i| i.hwnd == h) {
+        return Some(i.accesible());
     }
     let v = [e.gestion.as_ref(), e.flyout.as_ref()].into_iter().flatten().find(|v| v.hwnd == h)?;
     let (cfg, ctx, ..) = v.clave.as_ref()?;
@@ -1416,6 +1801,10 @@ unsafe fn usar_control(h: HWND, id: i32, o: accesible::Orden) {
             abrir("ms-settings:sound");
         }
         return;
+    }
+    if let Some(i) = e.isla.as_mut().filter(|i| i.hwnd == h) {
+        let p = i.hacer(id, o);
+        return atender_isla(p);
     }
     let es_gestion = e.gestion.as_ref().map_or(false, |v| v.hwnd == h);
     let Some(v) = (if es_gestion { e.gestion.as_mut() } else { e.flyout.as_mut().filter(|v| v.hwnd == h) }) else { return };
@@ -1452,6 +1841,22 @@ unsafe extern "system" fn proc_gui(h: HWND, m: u32, wp: usize, lp: isize) -> isi
                 abrir("ms-settings:sound");
             }
         }
+        return 0;
+    }
+    if let Some(i) = e.isla.as_mut().filter(|i| i.hwnd == h) {
+        if m == 0x21 {
+            return 3; // MA_NOACTIVATE: tocarla no le quita el foco a nadie
+        }
+        let (antes, reclama) = (i.enfocado(), i.reclama());
+        let pide = i.mensaje(m, wp, lp);
+        if let Some(id) = i.enfocado().filter(|_| m == WM_KEYDOWN) {
+            if antes == Some(id) { accesible::cambio(h, id, &CONTROLES) } else { accesible::foco(h, id, &CONTROLES) }
+        }
+        let Some(p) = pide else { return DefWindowProcW(h, m, wp, lp) };
+        if reclama && !i.reclama() {
+            colocar_isla(e); // ya no reclama su sitio: puede tener que apartarse
+        }
+        atender_isla(p);
         return 0;
     }
     let es_gestion = e.gestion.as_ref().map_or(false, |v| v.hwnd == h);
@@ -1691,9 +2096,9 @@ fn main() {
         if RegisterClassExW(&wc) == 0 {
             return;
         }
-        recorte::recuperar();
-        barra::opaca();
         let cfg = config::leer();
+        recorte::recuperar(!cfg.ocultar);
+        barra::opaca();
         idioma::elegir(cfg.idioma);
         tema::elegir(cfg.tema);
         tema::refrescar();
@@ -1745,7 +2150,13 @@ fn main() {
             sonido_en_bandeja: false,
             sonido: None,
             volumen: None,
+            micro: None,
+            icono_micro: null_mut(),
+            voz: None,
             rueda: None,
+            isla: None,
+            volumen_visto: None,
+            lector_isla: None,
             mezclador: None,
             congelado: false,
             esc: escala,
@@ -1754,7 +2165,13 @@ fn main() {
             flyout: None,
             gestion: None,
             islas: None,
+            vertical: recorte::lado().map_or(false, |l| l >= posicion::IZQUIERDA),
+            mudanza: 0,
+            bloques: Vec::new(),
+            // EVENT_SYSTEM_FOREGROUND, fuera de contexto (sin inyectar) y sin los avisos de Ascua.
+            gancho: SetWinEventHook(3, 3, null_mut(), Some(ventana_activa), 0, 0, 2),
             filo: None,
+            iconos: None,
             oculta: None,
             guardia: Default::default(),
             msg_shell: RegisterWindowMessageW(w("SHELLHOOK").as_ptr()),
@@ -1794,6 +2211,7 @@ fn main() {
         if let Some(e) = estado() {
             DestroyIcon(e.icono);
             DestroyIcon(e.icono_sonido);
+            DestroyIcon(e.icono_micro);
             DestroyIcon(e.icono_g);
         }
         // Se saca antes de soltarlo: las ventanas que se destruyen aun reciben mensajes y no deben ver un estado a medias.

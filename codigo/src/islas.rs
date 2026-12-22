@@ -8,7 +8,10 @@ use crate::win::*;
 use std::ptr::null_mut;
 
 const MARGEN: f64 = 8.0; // de los bordes de la pantalla
-const UNIR: f64 = 24.0; // botones mas juntos que esto comparten bloque
+/// Lo que sobresale un bloque a los lados de sus botones. Con extremos redondos, lo justo para no morder la esquina del ultimo.
+const LADO: f64 = 5.0;
+const PUNTA: f64 = 13.0;
+const UNIR: f64 = 28.0; // botones mas juntos que esto comparten bloque
 /// Repaso por si algo cambio sin aviso. Leer la barra tarda unos 27 ms: lo normal es leer solo con avisos.
 const RELECTURA_MS: u64 = 30_000;
 
@@ -74,7 +77,7 @@ impl Islas {
             }
         }
         let botones: Vec<(i32, i32)> = self.vigia.lectura().unwrap_or_default().iter().map(|b| (b.0 - r.left, b.1 - r.left)).collect();
-        agrupar(&botones, r.right - r.left, s, if modo == crate::barra::PILDORAS { 8.0 } else { 3.0 })
+        agrupar(&botones, r.right - r.left, s, if modo == crate::barra::PILDORAS { PUNTA } else { LADO })
     }
 }
 
@@ -92,12 +95,12 @@ mod pruebas {
 
     #[test]
     fn la_barra_se_parte_en_tres_bloques() {
-        assert_eq!(agrupar(&reales(), 1920, 1.0, 3.0), vec![(8, 161), (803, 1118), (1595, 1912)]);
+        assert_eq!(agrupar(&reales(), 1920, 1.0, LADO), vec![(8, 163), (801, 1120), (1593, 1912)]);
     }
 
     #[test]
     fn ningun_boton_queda_fuera_de_un_bloque() {
-        for (abiertos, borde) in (0..18).flat_map(|a| [(a, 3.0), (a, 8.0)]) {
+        for (abiertos, borde) in (0..18).flat_map(|a| [(a, LADO), (a, PUNTA)]) {
             let mut b = reales();
             b.extend((0..abiertos).map(|i| (1115 + i * 44, 1159 + i * 44)));
             let g = agrupar(&b, 1920, 1.0, borde);

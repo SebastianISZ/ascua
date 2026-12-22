@@ -18,6 +18,7 @@ pub const F_SEMI26: usize = 4;
 pub const F_REG11: usize = 5;
 pub const F_SEMI13: usize = 6;
 pub const F_SEMI20: usize = 7;
+pub const F_SEMI44: usize = 8;
 
 pub struct Lienzo {
     dc: HDC,
@@ -64,7 +65,7 @@ impl Lienzo {
                 let cara = w(if px >= 16.0 { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" });
                 CreateFontW(-((px * escala).round() as i32), 0, 0, 0, peso, 0, 0, 0, 1, 4, 0, 4, 0, cara.as_ptr())
             };
-            let fuentes = vec![f(14.0, 400), f(14.0, 600), f(12.0, 400), f(16.0, 600), f(26.0, 600), f(11.0, 400), f(13.0, 600), f(20.0, 600)];
+            let fuentes = vec![f(14.0, 400), f(14.0, 600), f(12.0, 400), f(16.0, 600), f(26.0, 600), f(11.0, 400), f(13.0, 600), f(20.0, 600), f(44.0, 600)];
             Some(Lienzo { dc, bmp, bits: bits as *mut u32, ancho, alto, s: escala, foco: false, vidrio: Vec::new(), fuentes })
         }
     }
@@ -313,14 +314,20 @@ impl Lienzo {
 
     /// Icono `k` en una caja de 20 x 20 con esquina superior izquierda (x, y), en el color `c`.
     pub fn icono(&mut self, k: u8, x: f64, y: f64, c: Color) {
-        let s = self.s;
+        self.icono_de(k, x, y, 20.0, c);
+    }
+
+    /// El mismo icono en una caja de `tam` x `tam`.
+    pub fn icono_de(&mut self, k: u8, x: f64, y: f64, tam: f64, c: Color) {
+        let (s, e) = (self.s, tam / 20.0);
         for (opacidad, contornos) in formas_iconos().get(k as usize).into_iter().flatten() {
-            let pol: Vec<Vec<(f64, f64)>> = contornos.iter().map(|p| p.iter().map(|(px, py)| ((x + px) * s, (y + py) * s)).collect()).collect();
+            let pol: Vec<Vec<(f64, f64)>> = contornos.iter().map(|p| p.iter().map(|(px, py)| ((x + px * e) * s, (y + py * e) * s)).collect()).collect();
             self.rellenar_par_impar(&pol, c, 8, *opacidad);
         }
     }
 
     /// Rellena un camino de SVG (ordenes M, L, Q y Z) multiplicado por `k`.
+    #[allow(dead_code)] // lo usa el instalador
     pub fn trazado(&mut self, d: &str, k: f64, c: Color) {
         let pol: Vec<Vec<(f64, f64)>> = camino(d).iter().map(|p| p.iter().map(|(x, y)| (x * k, y * k)).collect()).collect();
         self.rellenar_par_impar(&pol, c, 8, 1.0);
@@ -482,6 +489,36 @@ impl Lienzo {
         }
     }
 
+    /// Deja a la vista solo una pastilla de `w` x `h`, centrada y pegada arriba (o abajo): dentro, lo dibujado en `v` con
+    /// fuerza `k` sobre el color `fondo`; fuera, transparente. Premultiplicado, con las curvas suaves y un borde de 1 px.
+    pub fn pastilla(&mut self, v: &[u32], (w, h): (f64, f64), r: f64, abajo: bool, fondo: Color, k: f64) {
+        let (s, an, al) = (self.s, self.ancho as usize, self.alto as usize);
+        // En pixeles enteros y de la misma paridad que el lienzo: los lados rectos no quedan borrosos ni descentrados.
+        let mut pw = ((w * s).round() as usize).min(an);
+        pw -= (an - pw) % 2;
+        let ph = ((h * s).round() as usize).min(al);
+        let (x0, y0) = ((an - pw) / 2, if abajo { al - ph } else { 0 });
+        let (r, g) = ((r * s).min(pw.min(ph) as f64 / 2.0), s.round().max(1.0));
+        let (cx, cy, hw, hh) = (an as f64 / 2.0, y0 as f64 + ph as f64 / 2.0, pw as f64 / 2.0, ph as f64 / 2.0);
+        let (m, linea) = (r.ceil() as usize + 1, if crate::tema::oscuro() { 255.0 } else { 0.0 });
+        let f = [16, 8, 0].map(|d| ((fondo >> d) & 255) as f64);
+        for (i, p) in self.px().iter_mut().enumerate() {
+            let (x, y) = (i % an, i / an);
+            if x < x0 || x >= x0 + pw || y < y0 || y >= y0 + ph {
+                *p = 0;
+                continue;
+            }
+            let (dx, dy) = ((x - x0).min(x0 + pw - 1 - x), (y - y0).min(y0 + ph - 1 - y));
+            let d = if dx < m && dy < m { sdf(x as f64 + 0.5, y as f64 + 0.5, cx, cy, hw, hh, r) } else { -(dx.min(dy) as f64) - 0.5 };
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            let b = 0.16 * (d + g + 0.5).clamp(0.0, 1.0);
+            *p = (0..3).fold((a * 255.0).round() as u32, |s, j| {
+                let c = f[j] + (((v[i] >> (16 - 8 * j)) & 255) as f64 - f[j]) * k;
+                s << 8 | ((c + (linea - c) * b) * a).round() as u32
+            });
+        }
+    }
+
     /// Llena el lienzo con vidrio esmerilado tenido de `c` con opacidad `a`; `desde` es la fila de la foto que toca arriba.
     pub fn esmerilar(&mut self, v: &crate::cristal::Cristal, desde: usize, c: Color, a: f64) {
         let (w, a, v) = (self.ancho as usize, a as f32, v.templado());
@@ -613,7 +650,7 @@ mod pruebas {
     #[test]
     fn los_iconos_cargan_dentro_de_su_caja() {
         let ic = formas_iconos();
-        assert_eq!(ic.len(), 24);
+        assert_eq!(ic.len(), 46);
         for capas in ic {
             assert!(!capas.is_empty());
             for (opacidad, contornos) in capas {

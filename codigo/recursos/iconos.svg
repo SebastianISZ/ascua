@@ -79,15 +79,14 @@
 <path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 14.35 8.6 Q 14.35 9.16 13.95 9.55 Q 13.56 9.95 13 9.95 Q 12.44 9.95 12.05 9.55 Q 11.65 9.16 11.65 8.6 Q 11.65 8.04 12.05 7.65 Q 12.44 7.25 13 7.25 Q 13.56 7.25 13.95 7.65 Q 14.35 8.04 14.35 8.6 Z M 16.75 11.6 Q 16.75 12.16 16.35 12.55 Q 15.96 12.95 15.4 12.95 Q 14.84 12.95 14.45 12.55 Q 14.05 12.16 14.05 11.6 Q 14.05 11.04 14.45 10.65 Q 14.84 10.25 15.4 10.25 Q 15.96 10.25 16.35 10.65 Q 16.75 11.04 16.75 11.6 Z"/>
 </g>
 <g id="volumen">
-<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 1.2 8.6 Q 1.2 7 2.8 7 L 3.4 7 Q 4.4 7 5.16 6.35 L 8.86 3.18 Q 10 2.2 10 3.7 L 10 16.3 Q 10 17.8 8.86 16.82 L 5.16 13.65 Q 4.4 13 3.4 13 L 2.8 13 Q 1.2 13 1.2 11.4 Z"/>
-<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 11.9 8.6 Q 11.9 7.5 13 7.5 L 13 7.5 Q 14.1 7.5 14.1 8.6 L 14.1 11.4 Q 14.1 12.5 13 12.5 L 13 12.5 Q 11.9 12.5 11.9 11.4 Z"/>
-<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 14.7 6.3 Q 14.7 5.2 15.8 5.2 L 15.8 5.2 Q 16.9 5.2 16.9 6.3 L 16.9 13.7 Q 16.9 14.8 15.8 14.8 L 15.8 14.8 Q 14.7 14.8 14.7 13.7 Z"/>
-<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 17.4 4.1 Q 17.4 3 18.5 3 L 18.5 3 Q 19.6 3 19.6 4.1 L 19.6 15.9 Q 19.6 17 18.5 17 L 18.5 17 Q 17.4 17 17.4 15.9 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 2.6 7.4 L 5 7.4 L 8.6 4.3 Q 9.8 3.4 9.8 4.9 L 9.8 15.1 Q 9.8 16.6 8.6 15.7 L 5 12.6 L 2.6 12.6 Q 1.4 12.6 1.4 11.4 L 1.4 8.6 Q 1.4 7.4 2.6 7.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 12.51 6.77 L 12.88 7.14 L 13.19 7.55 L 13.46 8 L 13.67 8.47 L 13.83 8.97 L 13.92 9.48 L 13.95 10 L 13.92 10.52 L 13.83 11.03 L 13.67 11.53 L 13.46 12 L 13.19 12.45 L 12.88 12.86 L 12.51 13.23 L 12.16 13.41 L 11.78 13.39 L 11.45 13.18 L 11.28 12.83 L 11.3 12.44 L 11.51 12.12 L 11.75 11.88 L 11.95 11.61 L 12.13 11.31 L 12.27 11 L 12.37 10.68 L 12.43 10.34 L 12.45 10 L 12.43 9.66 L 12.37 9.32 L 12.27 9 L 12.13 8.69 L 11.95 8.39 L 11.75 8.12 L 11.51 7.88 L 11.3 7.56 L 11.28 7.17 L 11.45 6.82 L 11.78 6.61 L 12.16 6.59 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 14.58 4.06 L 15.28 4.73 L 15.89 5.48 L 16.41 6.29 L 16.81 7.17 L 17.11 8.09 L 17.29 9.04 L 17.35 10 L 17.29 10.96 L 17.11 11.91 L 16.81 12.83 L 16.41 13.71 L 15.89 14.52 L 15.28 15.27 L 14.58 15.94 L 14.23 16.1 L 13.84 16.07 L 13.52 15.84 L 13.36 15.49 L 13.39 15.11 L 13.62 14.79 L 14.18 14.25 L 14.67 13.65 L 15.09 12.99 L 15.42 12.28 L 15.66 11.54 L 15.8 10.78 L 15.85 10 L 15.8 9.22 L 15.66 8.46 L 15.42 7.72 L 15.09 7.01 L 14.67 6.35 L 14.18 5.75 L 13.62 5.21 L 13.39 4.89 L 13.36 4.51 L 13.52 4.16 L 13.84 3.93 L 14.23 3.9 Z"/>
 </g>
 <g id="silencio">
-<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 1.2 8.6 Q 1.2 7 2.8 7 L 3.4 7 Q 4.4 7 5.16 6.35 L 8.86 3.18 Q 10 2.2 10 3.7 L 10 16.3 Q 10 17.8 8.86 16.82 L 5.16 13.65 Q 4.4 13 3.4 13 L 2.8 13 Q 1.2 13 1.2 11.4 Z"/>
-<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 13.78 6.62 L 18.98 11.82 L 19.26 12.32 L 19.26 12.88 L 18.98 13.38 L 18.48 13.66 L 17.92 13.66 L 17.42 13.38 L 12.22 8.18 L 11.94 7.68 L 11.94 7.12 L 12.22 6.62 L 12.72 6.34 L 13.28 6.34 Z"/>
-<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 18.98 8.18 L 13.78 13.38 L 13.28 13.66 L 12.72 13.66 L 12.22 13.38 L 11.94 12.88 L 11.94 12.32 L 12.22 11.82 L 17.42 6.62 L 17.92 6.34 L 18.48 6.34 L 18.98 6.62 L 19.26 7.12 L 19.26 7.68 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 2.6 7.4 L 5 7.4 L 8.6 4.3 Q 9.8 3.4 9.8 4.9 L 9.8 15.1 Q 9.8 16.6 8.6 15.7 L 5 12.6 L 2.6 12.6 Q 1.4 12.6 1.4 11.4 L 1.4 8.6 Q 1.4 7.4 2.6 7.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 18.17 11.83 L 18.37 12.19 L 18.37 12.61 L 18.17 12.97 L 17.81 13.17 L 17.39 13.17 L 17.03 12.97 L 12.23 8.17 L 12.03 7.81 L 12.03 7.39 L 12.23 7.03 L 12.59 6.83 L 13.01 6.83 L 13.37 7.03 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 13.37 12.97 L 13.01 13.17 L 12.59 13.17 L 12.23 12.97 L 12.03 12.61 L 12.03 12.19 L 12.23 11.83 L 17.03 7.03 L 17.39 6.83 L 17.81 6.83 L 18.17 7.03 L 18.37 7.39 L 18.37 7.81 L 18.17 8.17 Z"/>
 </g>
 <g id="apariencia">
 <path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 19 10 Q 19 13.73 16.36 16.36 Q 13.73 19 10 19 Q 6.27 19 3.64 16.36 Q 1 13.73 1 10 Q 1 6.27 3.64 3.64 Q 6.27 1 10 1 Q 13.73 1 16.36 3.64 Q 19 6.27 19 10 Z"/>
@@ -137,5 +136,124 @@
 <path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 4 6.4 L 4.8 6.4 Q 5.4 6.4 5.4 7 L 5.4 7.8 Q 5.4 8.4 4.8 8.4 L 4 8.4 Q 3.4 8.4 3.4 7.8 L 3.4 7 Q 3.4 6.4 4 6.4 Z M 7.1 6.4 L 7.9 6.4 Q 8.5 6.4 8.5 7 L 8.5 7.8 Q 8.5 8.4 7.9 8.4 L 7.1 8.4 Q 6.5 8.4 6.5 7.8 L 6.5 7 Q 6.5 6.4 7.1 6.4 Z M 10.2 6.4 L 11 6.4 Q 11.6 6.4 11.6 7 L 11.6 7.8 Q 11.6 8.4 11 8.4 L 10.2 8.4 Q 9.6 8.4 9.6 7.8 L 9.6 7 Q 9.6 6.4 10.2 6.4 Z M 13.3 6.4 L 14.1 6.4 Q 14.7 6.4 14.7 7 L 14.7 7.8 Q 14.7 8.4 14.1 8.4 L 13.3 8.4 Q 12.7 8.4 12.7 7.8 L 12.7 7 Q 12.7 6.4 13.3 6.4 Z"/>
 <path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.2 9.4 L 6 9.4 Q 6.6 9.4 6.6 10 L 6.6 10.8 Q 6.6 11.4 6 11.4 L 5.2 11.4 Q 4.6 11.4 4.6 10.8 L 4.6 10 Q 4.6 9.4 5.2 9.4 Z M 8.3 9.4 L 9.1 9.4 Q 9.7 9.4 9.7 10 L 9.7 10.8 Q 9.7 11.4 9.1 11.4 L 8.3 11.4 Q 7.7 11.4 7.7 10.8 L 7.7 10 Q 7.7 9.4 8.3 9.4 Z M 11.4 9.4 L 12.2 9.4 Q 12.8 9.4 12.8 10 L 12.8 10.8 Q 12.8 11.4 12.2 11.4 L 11.4 11.4 Q 10.8 11.4 10.8 10.8 L 10.8 10 Q 10.8 9.4 11.4 9.4 Z M 14.5 9.4 L 15.3 9.4 Q 15.9 9.4 15.9 10 L 15.9 10.8 Q 15.9 11.4 15.3 11.4 L 14.5 11.4 Q 13.9 11.4 13.9 10.8 L 13.9 10 Q 13.9 9.4 14.5 9.4 Z"/>
 <path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 6.9 12.4 L 13.1 12.4 Q 14 12.4 14 13.3 L 14 13.3 Q 14 14.2 13.1 14.2 L 6.9 14.2 Q 6 14.2 6 13.3 L 6 13.3 Q 6 12.4 6.9 12.4 Z"/>
+</g>
+<g id="centro">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 5.5 1.5 L 14.5 1.5 Q 18.5 1.5 18.5 5.5 L 18.5 14.5 Q 18.5 18.5 14.5 18.5 L 5.5 18.5 Q 1.5 18.5 1.5 14.5 L 1.5 5.5 Q 1.5 1.5 5.5 1.5 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 5.6 4 L 7.8 4 Q 9.4 4 9.4 5.6 L 9.4 9.4 Q 9.4 11 7.8 11 L 5.6 11 Q 4 11 4 9.4 L 4 5.6 Q 4 4 5.6 4 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 12.2 4 L 14.6 4 Q 16 4 16 5.4 L 16 6.6 Q 16 8 14.6 8 L 12.2 8 Q 10.8 8 10.8 6.6 L 10.8 5.4 Q 10.8 4 12.2 4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 12.4 9.4 L 14.4 9.4 Q 16 9.4 16 11 L 16 14.4 Q 16 16 14.4 16 L 12.4 16 Q 10.8 16 10.8 14.4 L 10.8 11 Q 10.8 9.4 12.4 9.4 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.4 12.4 L 8 12.4 Q 9.4 12.4 9.4 13.8 L 9.4 14.6 Q 9.4 16 8 16 L 5.4 16 Q 4 16 4 14.6 L 4 13.8 Q 4 12.4 5.4 12.4 Z"/>
+</g>
+<g id="microfono">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 16.2 8.6 Q 16.2 10.26 15.37 11.7 Q 14.54 13.14 13.1 13.97 Q 11.66 14.8 10 14.8 Q 8.34 14.8 6.9 13.97 Q 5.46 13.14 4.63 11.7 Q 3.8 10.26 3.8 8.6 L 5.4 8.6 Q 5.4 9.83 6.02 10.9 Q 6.63 11.97 7.7 12.58 Q 8.77 13.2 10 13.2 Q 11.23 13.2 12.3 12.58 Q 13.37 11.97 13.98 10.9 Q 14.6 9.83 14.6 8.6 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 9.2 14.4 L 9.2 17 Q 9.2 17.8 10 17.8 Q 10.8 17.8 10.8 17 L 10.8 14.4 Q 10.8 13.6 10 13.6 Q 9.2 13.6 9.2 14.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 7.2 18.45 L 12.8 18.45 Q 13.65 18.45 13.65 17.6 Q 13.65 16.75 12.8 16.75 L 7.2 16.75 Q 6.35 16.75 6.35 17.6 Q 6.35 18.45 7.2 18.45 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 10 1.4 L 10 1.4 Q 12.8 1.4 12.8 4.2 L 12.8 9.2 Q 12.8 12 10 12 L 10 12 Q 7.2 12 7.2 9.2 L 7.2 4.2 Q 7.2 1.4 10 1.4 Z"/>
+</g>
+<g id="microfono-mudo">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 16.2 8.6 Q 16.2 10.26 15.37 11.7 Q 14.54 13.14 13.1 13.97 Q 11.66 14.8 10 14.8 Q 8.34 14.8 6.9 13.97 Q 5.46 13.14 4.63 11.7 Q 3.8 10.26 3.8 8.6 L 5.4 8.6 Q 5.4 9.83 6.02 10.9 Q 6.63 11.97 7.7 12.58 Q 8.77 13.2 10 13.2 Q 11.23 13.2 12.3 12.58 Q 13.37 11.97 13.98 10.9 Q 14.6 9.83 14.6 8.6 Z"/>
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 9.2 14.4 L 9.2 17 Q 9.2 17.8 10 17.8 Q 10.8 17.8 10.8 17 L 10.8 14.4 Q 10.8 13.6 10 13.6 Q 9.2 13.6 9.2 14.4 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 7.2 18.45 L 12.8 18.45 Q 13.65 18.45 13.65 17.6 Q 13.65 16.75 12.8 16.75 L 7.2 16.75 Q 6.35 16.75 6.35 17.6 Q 6.35 18.45 7.2 18.45 Z"/>
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 10 1.4 L 10 1.4 Q 12.8 1.4 12.8 4.2 L 12.8 9.2 Q 12.8 12 10 12 L 10 12 Q 7.2 12 7.2 9.2 L 7.2 4.2 Q 7.2 1.4 10 1.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 2.29 3.71 L 16.29 17.71 Q 17 18.41 17.71 17.71 Q 18.41 17 17.71 16.29 L 3.71 2.29 Q 3 1.59 2.29 2.29 Q 1.59 3 2.29 3.71 Z"/>
+</g>
+<g id="reproducir">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 6 4.4 Q 6 2.6 7.6 3.5 L 16 8.6 Q 18 10 16 11.4 L 7.6 16.5 Q 6 17.4 6 15.6 Z"/>
+</g>
+<g id="pausa">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 6.3 3.4 L 7.5 3.4 Q 8.8 3.4 8.8 4.7 L 8.8 15.3 Q 8.8 16.6 7.5 16.6 L 6.3 16.6 Q 5 16.6 5 15.3 L 5 4.7 Q 5 3.4 6.3 3.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 12.5 3.4 L 13.7 3.4 Q 15 3.4 15 4.7 L 15 15.3 Q 15 16.6 13.7 16.6 L 12.5 16.6 Q 11.2 16.6 11.2 15.3 L 11.2 4.7 Q 11.2 3.4 12.5 3.4 Z"/>
+</g>
+<g id="anterior">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 4.7 4 L 4.9 4 Q 6 4 6 5.1 L 6 14.9 Q 6 16 4.9 16 L 4.7 16 Q 3.6 16 3.6 14.9 L 3.6 5.1 Q 3.6 4 4.7 4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 16 5.6 Q 16 3.8 14.5 4.8 L 8 9 Q 6.6 10 8 11 L 14.5 15.2 Q 16 16.2 16 14.4 Z"/>
+</g>
+<g id="siguiente">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 15.1 4 L 15.3 4 Q 16.4 4 16.4 5.1 L 16.4 14.9 Q 16.4 16 15.3 16 L 15.1 16 Q 14 16 14 14.9 L 14 5.1 Q 14 4 15.1 4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 4 5.6 Q 4 3.8 5.5 4.8 L 12 9 Q 13.4 10 12 11 L 5.5 15.2 Q 4 16.2 4 14.4 Z"/>
+</g>
+<g id="editar">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 6.8 15.6 L 14.4 8 Q 15.6 6.8 14.4 5.6 Q 13.2 4.4 12 5.6 L 4.4 13.2 Q 3.2 14.4 4.4 15.6 Q 5.6 16.8 6.8 15.6 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 15.8 6.6 L 16.6 5.8 Q 17.8 4.6 16.6 3.4 Q 15.4 2.2 14.2 3.4 L 13.4 4.2 Q 12.2 5.4 13.4 6.6 Q 14.6 7.8 15.8 6.6 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 3 17 L 3.7 13.2 L 6.8 16.3 Z"/>
+</g>
+<g id="quitar">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 4.73 6.07 L 13.93 15.27 Q 14.6 15.94 15.27 15.27 Q 15.94 14.6 15.27 13.93 L 6.07 4.73 Q 5.4 4.06 4.73 4.73 Q 4.06 5.4 4.73 6.07 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 13.93 4.73 L 4.73 13.93 Q 4.06 14.6 4.73 15.27 Q 5.4 15.94 6.07 15.27 L 15.27 6.07 Q 15.94 5.4 15.27 4.73 Q 14.6 4.06 13.93 4.73 Z"/>
+</g>
+<g id="sol">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 13.9 10 Q 13.9 11.62 12.76 12.76 Q 11.62 13.9 10 13.9 Q 8.38 13.9 7.24 12.76 Q 6.1 11.62 6.1 10 Q 6.1 8.38 7.24 7.24 Q 8.38 6.1 10 6.1 Q 11.62 6.1 12.76 7.24 Q 13.9 8.38 13.9 10 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 16.3 10.8 L 18 10.8 Q 18.8 10.8 18.8 10 Q 18.8 9.2 18 9.2 L 16.3 9.2 Q 15.5 9.2 15.5 10 Q 15.5 10.8 16.3 10.8 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 13.89 15.02 L 15.09 16.22 Q 15.66 16.79 16.22 16.22 Q 16.79 15.66 16.22 15.09 L 15.02 13.89 Q 14.45 13.32 13.89 13.89 Q 13.32 14.45 13.89 15.02 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 9.2 16.3 L 9.2 18 Q 9.2 18.8 10 18.8 Q 10.8 18.8 10.8 18 L 10.8 16.3 Q 10.8 15.5 10 15.5 Q 9.2 15.5 9.2 16.3 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 4.98 13.89 L 3.78 15.09 Q 3.21 15.66 3.78 16.22 Q 4.34 16.79 4.91 16.22 L 6.11 15.02 Q 6.68 14.45 6.11 13.89 Q 5.55 13.32 4.98 13.89 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 3.7 9.2 L 2 9.2 Q 1.2 9.2 1.2 10 Q 1.2 10.8 2 10.8 L 3.7 10.8 Q 4.5 10.8 4.5 10 Q 4.5 9.2 3.7 9.2 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 6.11 4.98 L 4.91 3.78 Q 4.34 3.21 3.78 3.78 Q 3.21 4.34 3.78 4.91 L 4.98 6.11 Q 5.55 6.68 6.11 6.11 Q 6.68 5.55 6.11 4.98 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 10.8 3.7 L 10.8 2 Q 10.8 1.2 10 1.2 Q 9.2 1.2 9.2 2 L 9.2 3.7 Q 9.2 4.5 10 4.5 Q 10.8 4.5 10.8 3.7 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 15.02 6.11 L 16.22 4.91 Q 16.79 4.34 16.22 3.78 Q 15.66 3.21 15.09 3.78 L 13.89 4.98 Q 13.32 5.55 13.89 6.11 Q 14.45 6.68 15.02 6.11 Z"/>
+</g>
+<g id="luna">
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 11.6 2.2 Q 6 5 7.4 10.4 Q 9.2 15.4 15.4 14.8 Q 17.4 14.6 16 16 Q 12.4 18.8 7.6 17 Q 2.4 14.6 2.6 9.4 Q 3.2 3.4 9.6 1.8 Q 12.6 1.2 11.6 2.2 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 16.5 6 Q 16.5 6.54 16.12 6.92 Q 15.74 7.3 15.2 7.3 Q 14.66 7.3 14.28 6.92 Q 13.9 6.54 13.9 6 Q 13.9 5.46 14.28 5.08 Q 14.66 4.7 15.2 4.7 Q 15.74 4.7 16.12 5.08 Q 16.5 5.46 16.5 6 Z"/>
+</g>
+<g id="nube">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 17.2 6.2 Q 17.2 7.77 16.09 8.89 Q 14.97 10 13.4 10 Q 11.83 10 10.71 8.89 Q 9.6 7.77 9.6 6.2 Q 9.6 4.63 10.71 3.51 Q 11.83 2.4 13.4 2.4 Q 14.97 2.4 16.09 3.51 Q 17.2 4.63 17.2 6.2 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 5.27 15.78 L 14.25 15.78 Q 17.92 15.78 17.92 12.52 Q 17.92 9.66 14.66 9.46 Q 13.43 5.99 9.56 6.19 Q 6.09 6.6 5.68 9.66 Q 1.6 9.86 1.6 12.72 Q 1.6 15.78 5.27 15.78 Z"/>
+</g>
+<g id="lluvia">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.6 12.4 L 14.4 12.4 Q 18 12.4 18 9.2 Q 18 6.4 14.8 6.2 Q 13.6 2.8 9.8 3 Q 6.4 3.4 6 6.4 Q 2 6.6 2 9.4 Q 2 12.4 5.6 12.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 5.85 14.33 L 4.85 17.13 Q 4.58 17.88 5.33 18.15 Q 6.08 18.42 6.35 17.67 L 7.35 14.87 Q 7.62 14.12 6.87 13.85 Q 6.12 13.58 5.85 14.33 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 10.05 14.33 L 9.05 17.13 Q 8.78 17.88 9.53 18.15 Q 10.28 18.42 10.55 17.67 L 11.55 14.87 Q 11.82 14.12 11.07 13.85 Q 10.32 13.58 10.05 14.33 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 14.25 14.33 L 13.25 17.13 Q 12.98 17.88 13.73 18.15 Q 14.48 18.42 14.75 17.67 L 15.75 14.87 Q 16.02 14.12 15.27 13.85 Q 14.52 13.58 14.25 14.33 Z"/>
+</g>
+<g id="nieve">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.6 12.4 L 14.4 12.4 Q 18 12.4 18 9.2 Q 18 6.4 14.8 6.2 Q 13.6 2.8 9.8 3 Q 6.4 3.4 6 6.4 Q 2 6.6 2 9.4 Q 2 12.4 5.6 12.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 6.85 15.2 Q 6.85 15.72 6.48 16.08 Q 6.12 16.45 5.6 16.45 Q 5.08 16.45 4.72 16.08 Q 4.35 15.72 4.35 15.2 Q 4.35 14.68 4.72 14.32 Q 5.08 13.95 5.6 13.95 Q 6.12 13.95 6.48 14.32 Q 6.85 14.68 6.85 15.2 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 11.25 17 Q 11.25 17.52 10.88 17.88 Q 10.52 18.25 10 18.25 Q 9.48 18.25 9.12 17.88 Q 8.75 17.52 8.75 17 Q 8.75 16.48 9.12 16.12 Q 9.48 15.75 10 15.75 Q 10.52 15.75 10.88 16.12 Q 11.25 16.48 11.25 17 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 15.65 15.2 Q 15.65 15.72 15.28 16.08 Q 14.92 16.45 14.4 16.45 Q 13.88 16.45 13.52 16.08 Q 13.15 15.72 13.15 15.2 Q 13.15 14.68 13.52 14.32 Q 13.88 13.95 14.4 13.95 Q 14.92 13.95 15.28 14.32 Q 15.65 14.68 15.65 15.2 Z"/>
+</g>
+<g id="tormenta">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.6 12.4 L 14.4 12.4 Q 18 12.4 18 9.2 Q 18 6.4 14.8 6.2 Q 13.6 2.8 9.8 3 Q 6.4 3.4 6 6.4 Q 2 6.6 2 9.4 Q 2 12.4 5.6 12.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 11.4 10.2 L 6.8 15.2 L 9.6 15.2 L 8.4 19 L 13.2 13.8 L 10.4 13.8 Z"/>
+</g>
+<g id="niebla">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.53 11.22 L 14.15 11.22 Q 17.68 11.22 17.68 8.08 Q 17.68 5.34 14.54 5.14 Q 13.37 1.81 9.64 2.01 Q 6.31 2.4 5.92 5.34 Q 2 5.54 2 8.28 Q 2 11.22 5.53 11.22 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 3.4 15.25 L 16.6 15.25 Q 17.45 15.25 17.45 14.4 Q 17.45 13.55 16.6 13.55 L 3.4 13.55 Q 2.55 13.55 2.55 14.4 Q 2.55 15.25 3.4 15.25 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 5.8 18.45 L 14.2 18.45 Q 15.05 18.45 15.05 17.6 Q 15.05 16.75 14.2 16.75 L 5.8 16.75 Q 4.95 16.75 4.95 17.6 Q 4.95 18.45 5.8 18.45 Z"/>
+</g>
+<g id="musica">
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 7 4.6 L 16.4 2.4 L 16.4 5.4 L 7 7.6 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 7.4 4.4 L 7.5 4.4 Q 8.3 4.4 8.3 5.2 L 8.3 14.6 Q 8.3 15.4 7.5 15.4 L 7.4 15.4 Q 6.6 15.4 6.6 14.6 L 6.6 5.2 Q 6.6 4.4 7.4 4.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 15.8 2.6 L 15.9 2.6 Q 16.7 2.6 16.7 3.4 L 16.7 12.4 Q 16.7 13.2 15.9 13.2 L 15.8 13.2 Q 15 13.2 15 12.4 L 15 3.4 Q 15 2.6 15.8 2.6 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 8.4 15.4 Q 8.4 16.48 7.64 17.24 Q 6.88 18 5.8 18 Q 4.72 18 3.96 17.24 Q 3.2 16.48 3.2 15.4 Q 3.2 14.32 3.96 13.56 Q 4.72 12.8 5.8 12.8 Q 6.88 12.8 7.64 13.56 Q 8.4 14.32 8.4 15.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 16.8 13.2 Q 16.8 14.28 16.04 15.04 Q 15.28 15.8 14.2 15.8 Q 13.12 15.8 12.36 15.04 Q 11.6 14.28 11.6 13.2 Q 11.6 12.12 12.36 11.36 Q 13.12 10.6 14.2 10.6 Q 15.28 10.6 16.04 11.36 Q 16.8 12.12 16.8 13.2 Z"/>
+</g>
+<g id="reloj">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 18.4 10 Q 18.4 13.48 15.94 15.94 Q 13.48 18.4 10 18.4 Q 6.52 18.4 4.06 15.94 Q 1.6 13.48 1.6 10 Q 1.6 6.52 4.06 4.06 Q 6.52 1.6 10 1.6 Q 13.48 1.6 15.94 4.06 Q 18.4 6.52 18.4 10 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 9.1 5.2 L 9.1 10 Q 9.1 10.9 10 10.9 Q 10.9 10.9 10.9 10 L 10.9 5.2 Q 10.9 4.3 10 4.3 Q 9.1 4.3 9.1 5.2 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 9.54 10.78 L 12.94 12.78 Q 13.72 13.23 14.18 12.46 Q 14.63 11.68 13.86 11.22 L 10.46 9.22 Q 9.68 8.77 9.22 9.54 Q 8.77 10.32 9.54 10.78 Z"/>
+</g>
+<g id="calendario">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 5.6 3.4 L 14.4 3.4 Q 18 3.4 18 7 L 18 14.4 Q 18 18 14.4 18 L 5.6 18 Q 2 18 2 14.4 L 2 7 Q 2 3.4 5.6 3.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 4 3.4 L 16 3.4 Q 18 3.4 18 5.4 L 18 6 Q 18 8 16 8 L 4 8 Q 2 8 2 6 L 2 5.4 Q 2 3.4 4 3.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 6.4 1.4 L 6.4 1.4 Q 7.4 1.4 7.4 2.4 L 7.4 4.4 Q 7.4 5.4 6.4 5.4 L 6.4 5.4 Q 5.4 5.4 5.4 4.4 L 5.4 2.4 Q 5.4 1.4 6.4 1.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 13.6 1.4 L 13.6 1.4 Q 14.6 1.4 14.6 2.4 L 14.6 4.4 Q 14.6 5.4 13.6 5.4 L 13.6 5.4 Q 12.6 5.4 12.6 4.4 L 12.6 2.4 Q 12.6 1.4 13.6 1.4 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 5.8 10.4 L 7.2 10.4 Q 8 10.4 8 11.2 L 8 12.2 Q 8 13 7.2 13 L 5.8 13 Q 5 13 5 12.2 L 5 11.2 Q 5 10.4 5.8 10.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 10.8 10.4 L 13.6 10.4 Q 14.8 10.4 14.8 11.6 L 14.8 14 Q 14.8 15.2 13.6 15.2 L 10.8 15.2 Q 9.6 15.2 9.6 14 L 9.6 11.6 Q 9.6 10.4 10.8 10.4 Z"/>
+</g>
+<g id="cronometro">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 17 11.4 Q 17 14.3 14.95 16.35 Q 12.9 18.4 10 18.4 Q 7.1 18.4 5.05 16.35 Q 3 14.3 3 11.4 Q 3 8.5 5.05 6.45 Q 7.1 4.4 10 4.4 Q 12.9 4.4 14.95 6.45 Q 17 8.5 17 11.4 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 8.6 1.2 L 11.4 1.2 Q 12.4 1.2 12.4 2.2 L 12.4 2.4 Q 12.4 3.4 11.4 3.4 L 8.6 3.4 Q 7.6 3.4 7.6 2.4 L 7.6 2.2 Q 7.6 1.2 8.6 1.2 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 10.9 11.4 L 10.9 7.4 Q 10.9 6.5 10 6.5 Q 9.1 6.5 9.1 7.4 L 9.1 11.4 Q 9.1 12.3 10 12.3 Q 10.9 12.3 10.9 11.4 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 14.76 5.24 L 15.96 6.44 Q 16.6 7.07 17.24 6.44 Q 17.87 5.8 17.24 5.16 L 16.04 3.96 Q 15.4 3.33 14.76 3.96 Q 14.13 4.6 14.76 5.24 Z"/>
+</g>
+<g id="controles">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 2.7 4.4 L 8.5 4.4 Q 9.7 4.4 9.7 5.6 L 9.7 5.6 Q 9.7 6.8 8.5 6.8 L 2.7 6.8 Q 1.5 6.8 1.5 5.6 L 1.5 5.6 Q 1.5 4.4 2.7 4.4 Z M 17.55 4.4 L 17.55 4.4 Q 18.5 4.4 18.5 5.35 L 18.5 5.85 Q 18.5 6.8 17.55 6.8 L 17.55 6.8 Q 16.6 6.8 16.6 5.85 L 16.6 5.35 Q 16.6 4.4 17.55 4.4 Z M 2.45 13.2 L 2.45 13.2 Q 3.4 13.2 3.4 14.15 L 3.4 14.65 Q 3.4 15.6 2.45 15.6 L 2.45 15.6 Q 1.5 15.6 1.5 14.65 L 1.5 14.15 Q 1.5 13.2 2.45 13.2 Z M 11.5 13.2 L 17.3 13.2 Q 18.5 13.2 18.5 14.4 L 18.5 14.4 Q 18.5 15.6 17.3 15.6 L 11.5 15.6 Q 10.3 15.6 10.3 14.4 L 10.3 14.4 Q 10.3 13.2 11.5 13.2 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 16 5.6 Q 16 6.38 15.61 7.05 Q 15.22 7.72 14.55 8.11 Q 13.88 8.5 13.1 8.5 Q 12.32 8.5 11.65 8.11 Q 10.98 7.72 10.59 7.05 Q 10.2 6.38 10.2 5.6 Q 10.2 4.82 10.59 4.15 Q 10.98 3.48 11.65 3.09 Q 12.32 2.7 13.1 2.7 Q 13.88 2.7 14.55 3.09 Q 15.22 3.48 15.61 4.15 Q 16 4.82 16 5.6 Z M 9.8 14.4 Q 9.8 15.18 9.41 15.85 Q 9.02 16.52 8.35 16.91 Q 7.68 17.3 6.9 17.3 Q 6.12 17.3 5.45 16.91 Q 4.78 16.52 4.39 15.85 Q 4 15.18 4 14.4 Q 4 13.62 4.39 12.95 Q 4.78 12.28 5.45 11.89 Q 6.12 11.5 6.9 11.5 Q 7.68 11.5 8.35 11.89 Q 9.02 12.28 9.41 12.95 Q 9.8 13.62 9.8 14.4 Z"/>
+</g>
+<g id="isla">
+<path class="suave" fill="#B84A0E" fill-opacity="0.38" fill-rule="evenodd" d="M 4.5 2.5 L 15.5 2.5 Q 19 2.5 19 6 L 19 14 Q 19 17.5 15.5 17.5 L 4.5 17.5 Q 1 17.5 1 14 L 1 6 Q 1 2.5 4.5 2.5 Z"/>
+<path class="pleno" fill="#B84A0E" fill-opacity="1" fill-rule="evenodd" d="M 7.2 5 L 12.8 5 Q 15 5 15 7.2 L 15 7.2 Q 15 9.4 12.8 9.4 L 7.2 9.4 Q 5 9.4 5 7.2 L 5 7.2 Q 5 5 7.2 5 Z"/>
+<path class="medio" fill="#B84A0E" fill-opacity="0.75" fill-rule="evenodd" d="M 7.3 13.4 L 12.7 13.4 Q 13.5 13.4 13.5 14.2 L 13.5 14.2 Q 13.5 15 12.7 15 L 7.3 15 Q 6.5 15 6.5 14.2 L 6.5 14.2 Q 6.5 13.4 7.3 13.4 Z"/>
 </g>
 </svg>

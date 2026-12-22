@@ -1,5 +1,5 @@
 //! Volumen general y de cada aplicacion, con la interfaz de sonido publica de Windows (Core Audio), la misma que usa el
-//! mezclador del sistema. Solo existe mientras el mezclador esta abierto: cerrado no ocupa memoria ni procesador.
+//! mezclador del sistema. Sirve igual para la salida de sonido y para el microfono. Solo existe con una ventana que lo muestre.
 
 use crate::com::*;
 use crate::programa;
@@ -17,9 +17,13 @@ const IID_VOLUMEN: Guid = Guid(0x87CE5498, 0x68D6, 0x44E5, [0x92, 0x15, 0x6D, 0x
 const IID_MEDIDOR: Guid = Guid(0xC02216F6, 0x8C67, 0x4B5B, [0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64]);
 /// PKEY_Device_FriendlyName
 const NOMBRE_DISPOSITIVO: (Guid, u32) = (Guid(0xA45C254E, 0xDF1C, 0x4EFD, [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0]), 14);
-pub const SISTEMA: &str = "Sonidos del sistema";
+pub const SISTEMA: &str = "Avisos de Windows";
 /// Componente web de Windows: quien suena de verdad es la aplicacion que lo abrio (WhatsApp, por ejemplo).
 const WEBVIEW: &str = "msedgewebview2.exe";
+
+/// Lo que se maneja: el sonido que sale o el que entra.
+pub const SALIDA: u32 = 0;
+pub const MICRO: u32 = 1;
 
 /// Una aplicacion: puede tener varias sesiones de sonido (un navegador, una por proceso) y se manejan juntas.
 pub struct Canal {
@@ -33,6 +37,7 @@ pub struct Canal {
 }
 
 pub struct Audio {
+    pub flujo: u32,
     general: Option<Com>,
     medidor: Option<Com>,
     dispositivos: Com,
@@ -49,6 +54,11 @@ pub struct Fin(bool);
 impl Fin {
     pub fn abrir() -> Fin {
         Fin(unsafe { CoInitializeEx(null_mut(), 6) } >= 0)
+    }
+
+    /// Para un hilo de trabajo sin ventanas.
+    pub fn libre() -> Fin {
+        Fin(unsafe { CoInitializeEx(null_mut(), 0) } >= 0)
     }
 }
 impl Drop for Fin {
@@ -91,14 +101,14 @@ pub unsafe fn activar(dispositivo: &Com, interfaz: &Guid) -> Option<Com> {
     obj(f(dispositivo.0, interfaz.ptr(), 23, null_mut(), &mut p), p)
 }
 
-/// Salida de sonido predeterminada (multimedia).
-pub unsafe fn salida(dispositivos: &Com) -> Option<Com> {
+/// Dispositivo predeterminado de ese flujo (multimedia).
+pub unsafe fn predeterminado(dispositivos: &Com, flujo: u32) -> Option<Com> {
     let mut p: Obj = null_mut();
-    let f: unsafe extern "system" fn(Obj, i32, i32, *mut Obj) -> i32 = std::mem::transmute(metodo(dispositivos.0, 4));
-    obj(f(dispositivos.0, 0, 1, &mut p), p)
+    let f: unsafe extern "system" fn(Obj, u32, i32, *mut Obj) -> i32 = std::mem::transmute(metodo(dispositivos.0, 4));
+    obj(f(dispositivos.0, flujo, 1, &mut p), p)
 }
 
-unsafe fn nombre_dispositivo(d: &Com) -> Option<String> {
+pub unsafe fn nombre_dispositivo(d: &Com) -> Option<String> {
     let mut p: Obj = null_mut();
     let f: unsafe extern "system" fn(Obj, u32, *mut Obj) -> i32 = std::mem::transmute(metodo(d.0, 4)); // OpenPropertyStore, lectura
     let props = obj(f(d.0, 0, &mut p), p)?;
@@ -145,6 +155,61 @@ unsafe fn lista_procesos() -> HashMap<u32, (u32, String)> {
     m
 }
 
+/// Anade a `canales` las aplicaciones con sonido en el dispositivo `d` (una salida o un microfono), ordenadas por nombre.
+/// `activas`: solo las que lo estan usando en este momento.
+pub unsafe fn leer_canales(d: &Com, activas: bool, nombres: &mut HashMap<u32, (String, String)>, canales: &mut Vec<Canal>) -> Option<()> {
+    let gestor = activar(d, &IID_SESIONES)?;
+    let mut p: Obj = null_mut();
+    let f: unsafe extern "system" fn(Obj, *mut Obj) -> i32 = std::mem::transmute(metodo(gestor.0, 5)); // GetSessionEnumerator
+    let lista = obj(f(gestor.0, &mut p), p)?;
+    let uno: unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32 = std::mem::transmute(metodo(lista.0, 4)); // GetSession
+    let mut procesos: Option<HashMap<u32, (u32, String)>> = None;
+    for i in 0..leer_i32(&lista, 3)?.clamp(0, 256) {
+        p = null_mut();
+        let Some(c) = obj(uno(lista.0, i, &mut p), p).and_then(|s| como(&s, &IID_CONTROL2)) else { continue };
+        let estado = leer_i32(&c, 3);
+        if estado == Some(2) || (activas && estado != Some(1)) {
+            continue; // sesion terminada o en silencio
+        }
+        let Some(v) = como(&c, &IID_VOLUMEN) else { continue };
+        let sistema: unsafe extern "system" fn(Obj) -> i32 = std::mem::transmute(metodo(c.0, 15)); // IsSystemSoundsSession
+        let (nombre, ruta) = if sistema(c.0) == 0 {
+            (SISTEMA.to_string(), String::new())
+        } else {
+            let pid = leer_i32(&c, 14)? as u32;
+            if !nombres.contains_key(&pid) {
+                let lista = procesos.get_or_insert_with(|| lista_procesos());
+                let real = duenio(pid, lista);
+                let ruta = programa::ruta_de(real);
+                let exe = lista.get(&real).map(|e| crate::procesos::sin_extension(&e.1)).unwrap_or_else(|| "Aplicación".into());
+                nombres.insert(pid, (programa::nombre(&ruta).unwrap_or(exe), ruta));
+            }
+            nombres[&pid].clone()
+        };
+        let medidor = como(&c, &IID_MEDIDOR);
+        let (vol, mudo) = (leer_f32(&v, 4), leer_i32(&v, 6) == Some(1));
+        match canales.iter_mut().find(|k| k.ruta.eq_ignore_ascii_case(&ruta) && k.nombre == nombre) {
+            Some(k) => {
+                k.vol = k.vol.max(vol);
+                k.mudo &= mudo;
+                k.sesiones.push(v);
+                k.medidores.extend(medidor);
+            }
+            None => canales.push(Canal { nombre, ruta, vol, mudo, sesiones: vec![v], medidores: medidor.into_iter().collect() }),
+        }
+    }
+    // Orden fijo por nombre, para que las filas no salten; los sonidos del sistema, al final.
+    canales.sort_by_key(|k| (k.nombre == SISTEMA, k.nombre.to_lowercase()));
+    Some(())
+}
+
+impl Canal {
+    pub fn silenciar(&mut self, m: bool) {
+        self.mudo = m;
+        self.sesiones.iter().for_each(|s| unsafe { poner_i32(s, 5, m as i32) });
+    }
+}
+
 impl Audio {
     /// Cuatro aplicaciones inventadas, para las imagenes: nada de lo que suena en este equipo.
     #[cfg(test)]
@@ -154,17 +219,18 @@ impl Audio {
         self.canales = nombres.into_iter().zip([(0.8, false), (0.55, false), (0.35, false), (0.4, true)]).map(canal).collect();
     }
 
-    pub fn abrir() -> Option<Audio> {
+    pub fn abrir(flujo: u32) -> Option<Audio> {
         unsafe {
             let fin = Fin::abrir();
             let dispositivos = crear(&CLSID_DISPOSITIVOS, &IID_DISPOSITIVOS, 23)?;
-            let mut a = Audio { general: None, medidor: None, dispositivos, dispositivo: String::new(), vol: 0.0, mudo: false, canales: Vec::new(), nombres: HashMap::new(), _fin: fin };
+            let mut a = Audio { flujo, general: None, medidor: None, dispositivos, dispositivo: String::new(), vol: 0.0, mudo: false, canales: Vec::new(), nombres: HashMap::new(), _fin: fin };
             a.leer();
             Some(a)
         }
     }
 
-    pub fn hay_salida(&self) -> bool {
+    /// Hay un dispositivo de ese flujo.
+    pub fn hay(&self) -> bool {
         self.general.is_some()
     }
 
@@ -173,70 +239,30 @@ impl Audio {
         unsafe {
             self.canales.clear();
             self.medidor = None;
-            let Some(d) = salida(&self.dispositivos) else {
+            let Some(d) = predeterminado(&self.dispositivos, self.flujo) else {
                 self.general = None;
                 return;
             };
-            self.dispositivo = nombre_dispositivo(&d).unwrap_or_else(|| "Salida de sonido".into());
+            self.dispositivo = nombre_dispositivo(&d).unwrap_or_else(|| if self.flujo == MICRO { "Micrófono" } else { "Salida de sonido" }.into());
             self.general = activar(&d, &IID_GENERAL);
             self.medidor = activar(&d, &IID_MEDIDOR);
             if let Some(g) = self.general.as_ref() {
                 self.vol = leer_f32(g, 9);
                 self.mudo = leer_i32(g, 15) == Some(1);
             }
-            self.leer_canales(&d);
-        }
-    }
-
-    unsafe fn leer_canales(&mut self, d: &Com) -> Option<()> {
-        let gestor = activar(d, &IID_SESIONES)?;
-        let mut p: Obj = null_mut();
-        let f: unsafe extern "system" fn(Obj, *mut Obj) -> i32 = std::mem::transmute(metodo(gestor.0, 5)); // GetSessionEnumerator
-        let lista = obj(f(gestor.0, &mut p), p)?;
-        let uno: unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32 = std::mem::transmute(metodo(lista.0, 4)); // GetSession
-        let mut procesos: Option<HashMap<u32, (u32, String)>> = None;
-        for i in 0..leer_i32(&lista, 3)?.clamp(0, 256) {
-            p = null_mut();
-            let Some(c) = obj(uno(lista.0, i, &mut p), p).and_then(|s| como(&s, &IID_CONTROL2)) else { continue };
-            if leer_i32(&c, 3) == Some(2) {
-                continue; // sesion terminada
-            }
-            let Some(v) = como(&c, &IID_VOLUMEN) else { continue };
-            let sistema: unsafe extern "system" fn(Obj) -> i32 = std::mem::transmute(metodo(c.0, 15)); // IsSystemSoundsSession
-            let (nombre, ruta) = if sistema(c.0) == 0 {
-                (SISTEMA.to_string(), String::new())
+            if self.flujo == MICRO {
+                (self.mudo, self.canales) = crate::microfono::repasar(&self.dispositivos, &mut self.nombres);
             } else {
-                let pid = leer_i32(&c, 14)? as u32;
-                if !self.nombres.contains_key(&pid) {
-                    let lista = procesos.get_or_insert_with(|| lista_procesos());
-                    let real = duenio(pid, lista);
-                    let ruta = programa::ruta_de(real);
-                    let exe = lista.get(&real).map(|e| crate::procesos::sin_extension(&e.1)).unwrap_or_else(|| "Aplicación".into());
-                    self.nombres.insert(pid, (programa::nombre(&ruta).unwrap_or(exe), ruta));
-                }
-                self.nombres[&pid].clone()
-            };
-            let medidor = como(&c, &IID_MEDIDOR);
-            let (vol, mudo) = (leer_f32(&v, 4), leer_i32(&v, 6) == Some(1));
-            match self.canales.iter_mut().find(|k| k.ruta.eq_ignore_ascii_case(&ruta) && k.nombre == nombre) {
-                Some(k) => {
-                    k.vol = k.vol.max(vol);
-                    k.mudo &= mudo;
-                    k.sesiones.push(v);
-                    k.medidores.extend(medidor);
-                }
-                None => self.canales.push(Canal { nombre, ruta, vol, mudo, sesiones: vec![v], medidores: medidor.into_iter().collect() }),
+                leer_canales(&d, false, &mut self.nombres, &mut self.canales);
             }
         }
-        // Orden fijo por nombre, para que las filas no salten; los sonidos del sistema, al final.
-        self.canales.sort_by_key(|k| (k.nombre == SISTEMA, k.nombre.to_lowercase()));
-        Some(())
     }
 
     /// `i`: 0 el volumen general, 1.. las aplicaciones. Mover un volumen silenciado le devuelve el sonido.
     pub fn poner_volumen(&mut self, i: usize, v: f32) {
         let v = valido(v);
-        if self.estado(i).map_or(false, |e| e.1) {
+        // Con el microfono no: mover su nivel no puede abrirlo sin querer.
+        if self.flujo == SALIDA && self.estado(i).map_or(false, |e| e.1) {
             self.poner_mudo(i, false);
         }
         unsafe {
@@ -252,12 +278,15 @@ impl Audio {
 
     pub fn poner_mudo(&mut self, i: usize, m: bool) {
         unsafe {
-            if i == 0 {
+            if i == 0 && self.flujo == MICRO {
+                if m != self.mudo {
+                    self.mudo = crate::microfono::alternar_en(&self.dispositivos, &mut self.nombres).unwrap_or(false);
+                }
+            } else if i == 0 {
                 self.mudo = m;
                 self.general.iter().for_each(|g| poner_i32(g, 14, m as i32));
             } else if let Some(k) = self.canales.get_mut(i - 1) {
-                k.mudo = m;
-                k.sesiones.iter().for_each(|s| poner_i32(s, 5, m as i32));
+                k.silenciar(m);
             }
         }
     }
@@ -298,7 +327,7 @@ mod pruebas {
     #[test]
     #[ignore]
     fn mezcla_real() {
-        let mut a = Audio::abrir().expect("sonido");
+        let mut a = Audio::abrir(SALIDA).expect("sonido");
         println!("{} {:.0} % mudo={}", a.dispositivo, a.vol * 100.0, a.mudo);
         for k in &a.canales {
             println!("  {:<24} {:3.0} % mudo={} sesiones={} {}", k.nombre, k.vol * 100.0, k.mudo, k.sesiones.len(), k.ruta);

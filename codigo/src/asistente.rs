@@ -135,14 +135,14 @@ impl Pincel<'_> {
         let encima = vale && self.sobre == Some(a);
         let l = &mut *self.l;
         if primario && vale {
-            l.rrect(x, y, w, h, 10.0, NARANJA, 1.0);
+            l.rrect(x, y, w, h, 14.0, ACENTO(), 1.0);
         } else if primario {
-            l.rrect(x, y, w, h, 10.0, PISTA(), 1.0);
+            l.rrect(x, y, w, h, 14.0, PISTA(), 1.0);
         } else {
-            l.borde(x, y, w, h, 10.0, BORDE(), 1.0);
+            l.rrect(x, y, w, h, 14.0, CARBON(), 0.08);
         }
         if encima {
-            l.rrect(x, y, w, h, 10.0, if primario { rgb(255, 255, 255) } else { CARBON() }, if primario { 0.18 } else { 0.06 });
+            l.rrect(x, y, w, h, 14.0, if primario { rgb(255, 255, 255) } else { CARBON() }, if primario { 0.18 } else { 0.06 });
         }
         l.texto_centrado(x + w / 2.0, y + h / 2.0 - 10.0, t, F_SEMI14, if primario && vale { OSCURO } else if primario { SEC() } else { TEXTO() });
         if vale {
@@ -154,10 +154,9 @@ impl Pincel<'_> {
     fn tarjeta(&mut self, y: f64, h: f64, d: Dibujo, viva: bool) {
         let l = &mut *self.l;
         l.rrect(X, y, W, h, 14.0, TARJ(), l.capa());
-        l.borde(X, y, W, h, 14.0, BORDE(), 1.0);
         let c = y + h / 2.0;
-        l.rrect(X + 12.0, c - 18.0, 36.0, 36.0, 10.0, if viva { NARANJA } else { PISTA() }, if viva { 0.16 } else { 1.0 });
-        icono(l, d, X + 20.0, c - 10.0, if viva { NARANJA_TXT() } else { SEC() });
+        l.rrect(X + 12.0, c - 18.0, 36.0, 36.0, 10.0, if viva { ACENTO() } else { PISTA() }, if viva { 0.16 } else { 1.0 });
+        icono(l, d, X + 20.0, c - 10.0, if viva { ACENTO_TXT() } else { SEC() });
     }
 
     fn opcion(&mut self, y: f64, d: Dibujo, nombre: &str, desc: &str, si: bool, a: Accion) {
@@ -170,7 +169,7 @@ impl Pincel<'_> {
         l.texto(X + 60.0, y + 31.0, desc, F_REG12, SEC(), false);
         #[cfg(test)]
         crate::idioma::CAJAS.with(|c| c.borrow_mut().push((X + W - 58.0, y + 19.0, X + W - 12.0, y + 41.0, "interruptor".into())));
-        l.rrect(X + W - 52.0, y + 19.0, 40.0, 22.0, 11.0, if si { NARANJA } else { TRAZO() }, 1.0);
+        l.rrect(X + W - 52.0, y + 19.0, 40.0, 22.0, 11.0, if si { ACENTO() } else { TRAZO() }, 1.0);
         l.circulo(X + W - 52.0 + if si { 29.0 } else { 11.0 }, y + 30.0, 8.0, if si { CARBON_FIJO } else { BLANCO });
         self.anillo(a, X, y, W, 60.0, 14.0);
         self.z.push(Zona { x: X, y, w: W, h: 60.0, a });
@@ -182,8 +181,8 @@ impl Pincel<'_> {
     }
 
     fn redondel(&mut self, d: Dibujo, viva: bool) {
-        self.l.rrect(X, 136.0, 56.0, 56.0, 28.0, if viva { NARANJA } else { PISTA() }, if viva { 0.16 } else { 1.0 });
-        icono(self.l, d, X + 18.0, 154.0, if viva { NARANJA_TXT() } else { TEXTO() });
+        self.l.rrect(X, 136.0, 56.0, 56.0, 28.0, if viva { ACENTO() } else { PISTA() }, if viva { 0.16 } else { 1.0 });
+        icono(self.l, d, X + 18.0, 154.0, if viva { ACENTO_TXT() } else { TEXTO() });
     }
 }
 
@@ -217,7 +216,7 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
     l.texto_centrado(120.0, 214.0, "ascua", F_SEMI26, TEXTO());
     l.texto_centrado(120.0, 254.0, &format!("{} {}", t("Versión"), v.version), F_REG12, SEC());
     l.texto_centrado(120.0, 272.0, &format!("{} Ryu", t("Creada por")), F_REG12, SEC());
-    l.texto_centrado(120.0, 422.0, "Sin internet y sin cuentas", F_REG11, SEC());
+    l.texto_centrado(120.0, 422.0, "Sin cuentas y sin rastreo", F_REG11, SEC());
 
     let mut p = Pincel { l, z: Vec::new(), sobre };
     let (izq, der) = ((456.0, 400.0, 104.0, 40.0), (572.0, 400.0, 124.0, 40.0));
@@ -231,14 +230,14 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
             let ancho = if v.previa.is_some() { W - 76.0 } else { W - 164.0 };
             p.l.texto(X + 60.0, 131.0, if v.previa.is_some() { "Está instalada en" } else { "Se instala en" }, F_REG12, SEC(), false);
             p.l.texto_corto(X + 60.0, 147.0, &v.carpeta, F_SEMI14, TEXTO(), ancho);
-            p.l.texto_corto(X + 60.0, 168.0, &v.detalle, F_REG11, if v.mala { NARANJA_TXT() } else { SEC() }, ancho);
+            p.l.texto_corto(X + 60.0, 168.0, &v.detalle, F_REG11, if v.mala { ACENTO_TXT() } else { SEC() }, ancho);
             if v.previa.is_none() {
                 p.boton((604.0, 142.0, 80.0, 32.0), "Cambiar", false, true, Accion::Cambiar);
             }
             p.opcion(204.0, Dibujo::Pantalla, "Acceso directo en el escritorio", "También queda en el menú Inicio", v.escritorio, Accion::Escritorio);
             let y = 288.0;
             if v.acepto {
-                p.l.rrect(X, y, 20.0, 20.0, 6.0, NARANJA, 1.0);
+                p.l.rrect(X, y, 20.0, 20.0, 6.0, ACENTO(), 1.0);
                 icono(p.l, Dibujo::Bien, X, y, OSCURO);
             } else {
                 p.l.contorno(X, y, 20.0, 20.0, 6.0, SEC(), 1.5);
@@ -247,13 +246,13 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
             p.anillo(Accion::Acepto, X - 4.0, y - 4.0, 160.0, 28.0, 8.0);
             p.z.push(Zona { x: X - 4.0, y: y - 4.0, w: 160.0, h: 28.0, a: Accion::Acepto });
             if p.sobre == Some(Accion::Licencias) {
-                p.l.rrect(588.0, y - 4.0, 112.0, 28.0, 8.0, NARANJA, 0.14);
+                p.l.rrect(588.0, y - 4.0, 112.0, 28.0, 8.0, ACENTO(), 0.14);
             }
-            p.l.texto(X + W, y + 1.0, "Leer licencias", F_SEMI13, NARANJA_TXT(), true);
+            p.l.texto(X + W, y + 1.0, "Leer licencias", F_SEMI13, ACENTO_TXT(), true);
             p.anillo(Accion::Licencias, 588.0, y - 4.0, 112.0, 28.0, 8.0);
             p.z.push(Zona { x: 588.0, y: y - 4.0, w: 112.0, h: 28.0, a: Accion::Licencias });
             if !v.aviso.is_empty() {
-                p.l.texto_corto(X, 411.0, &v.aviso, F_REG12, NARANJA_TXT(), 184.0);
+                p.l.texto_corto(X, 411.0, &v.aviso, F_REG12, ACENTO_TXT(), 184.0);
             }
             p.boton(izq, "Cancelar", false, true, Accion::Cancelar);
             p.boton(der, if v.previa.is_some() { "Actualizar" } else { "Instalar" }, true, v.acepto && !v.mala, Accion::Instalar);
@@ -264,14 +263,13 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
                 let a = Accion::Pestana(i as u8);
                 let activa = v.pestana == i as u8;
                 if activa || p.sobre == Some(a) {
-                    p.l.rrect(x, 86.0, w, 32.0, 10.0, if activa { NARANJA } else { CARBON() }, if activa { 0.16 } else { 0.06 });
+                    p.l.rrect(x, 86.0, w, 32.0, 10.0, if activa { ACENTO() } else { CARBON() }, if activa { 0.16 } else { 0.06 });
                 }
-                p.l.texto_centrado(x + w / 2.0, 93.0, t, F_SEMI13, if activa { NARANJA_TXT() } else { SEC() });
+                p.l.texto_centrado(x + w / 2.0, 93.0, t, F_SEMI13, if activa { ACENTO_TXT() } else { SEC() });
                 p.anillo(a, x, 86.0, w, 32.0, 10.0);
                 p.z.push(Zona { x, y: 86.0, w, h: 32.0, a });
             }
             p.l.rrect(X, 130.0, W, 256.0, 14.0, TARJ(), p.l.capa());
-            p.l.borde(X, 130.0, W, 256.0, 14.0, BORDE(), 1.0);
             for (i, r) in licencia.iter().skip(v.desde).take(RENGLONES).enumerate() {
                 p.l.texto(X + 16.0, 141.0 + i as f64 * RENGLON, r, F_REG12, TEXTO(), false);
             }
@@ -285,7 +283,7 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
         Pantalla::Trabajando => {
             p.cabecera(if v.quitar { "Quitando Ascua" } else if v.previa.is_some() { "Actualizando" } else { "Instalando" }, "Tarda unos segundos. No apagues el equipo.");
             p.l.rrect(X, 212.0, W, 8.0, 4.0, PISTA(), 1.0);
-            p.l.rrect(X, 212.0, (W * v.avance.min(100) as f64 / 100.0).max(8.0), 8.0, 4.0, NARANJA, 1.0);
+            p.l.rrect(X, 212.0, (W * v.avance.min(100) as f64 / 100.0).max(8.0), 8.0, 4.0, ACENTO(), 1.0);
             p.l.texto(X, 230.0, &v.aviso, F_REG14, TEXTO(), false);
             p.l.texto(X + W, 230.0, &cifra(format!("{} %", v.avance.min(100))), F_SEMI14, TEXTO(), true);
         }
@@ -302,7 +300,7 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
             p.cabecera("Quitar Ascua", "La barra de tareas vuelve a su aspecto de Windows.");
             p.opcion(136.0, Dibujo::Ajustes, "Borrar también mis ajustes", "Si vuelves a instalarla, empezarás de cero", v.ajustes, Accion::Ajustes);
             if !v.aviso.is_empty() {
-                p.l.texto_corto(X, 411.0, &v.aviso, F_REG12, NARANJA_TXT(), 184.0);
+                p.l.texto_corto(X, 411.0, &v.aviso, F_REG12, ACENTO_TXT(), 184.0);
             }
             p.boton(izq, "Cancelar", false, true, Accion::Cancelar);
             p.boton(der, "Quitar", true, true, Accion::Quitar);

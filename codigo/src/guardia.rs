@@ -62,7 +62,7 @@ pub unsafe fn vigilar(pid: u32) {
     let mal = WaitForSingleObject(h, u32::MAX) == 0 && GetExitCodeProcess(h, &mut codigo) != 0 && codigo != 0;
     CloseHandle(h);
     if mal {
-        crate::recorte::recuperar();
+        crate::recorte::recuperar(true);
         crate::barra::recuperar();
     }
 }

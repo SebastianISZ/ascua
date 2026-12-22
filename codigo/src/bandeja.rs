@@ -5,9 +5,10 @@ use crate::win::*;
 use std::ffi::c_void;
 
 pub const CALLBACK: u32 = WM_APP + 1;
-/// Los dos iconos: el de Ascua y el del mezclador de sonido.
+/// Los iconos: el de Ascua, el del sonido y el del microfono.
 pub const ASCUA: u32 = 1;
 pub const SONIDO: u32 = 2;
+pub const MICRO: u32 = 3;
 /// Aviso de Windows: se hizo clic en la notificacion.
 pub const CLIC_AVISO: u32 = 0x405;
 
@@ -44,45 +45,101 @@ impl Nivel {
     }
 }
 
-const ALTAVOZ: &str = "M 0.3 6.5 Q 0.3 5.4 1.4 5.4 L 2.5 5.4 Q 2.9 5.4 3.2 5.1 L 5.4 3 Q 6.8 1.9 6.8 3.6 L 6.8 12.4 Q 6.8 14.1 5.4 13 L 3.2 10.9 Q 2.9 10.6 2.5 10.6 L 1.4 10.6 Q 0.3 10.6 0.3 9.5 Z";
-const EQUIS: [&str; 2] = ["M 9.4 6.6 Q 8.7 5.9 9.4 5.2 Q 10.1 4.5 10.8 5.2 L 15 9.4 Q 15.7 10.1 15 10.8 Q 14.3 11.5 13.6 10.8 Z", "M 13.6 5.2 Q 14.3 4.5 15 5.2 Q 15.7 5.9 15 6.6 L 10.8 10.8 Q 10.1 11.5 9.4 10.8 Q 8.7 10.1 9.4 9.4 Z"];
+type Punto = (f64, f64);
 
-/// Altavoz del mezclador: todo blanco o negro segun la barra de tareas, como los demas
-/// iconos de Windows, con tantas barras llenas como volumen haya. Las barras caen en pixeles enteros para que no se vean borrosas.
-fn pixeles_sonido(n: i32, barra_oscura: bool, nivel: Nivel) -> Vec<u32> {
+/// Arco de `a` a `b` grados con centro `c`; 0 a la derecha, 90 abajo.
+fn arco(c: Punto, r: f64, a: f64, b: f64) -> Vec<Punto> {
+    (0..=16).map(|i| (a + (b - a) * i as f64 / 16.0).to_radians()).map(|t| (c.0 + r * t.cos(), c.1 + r * t.sin())).collect()
+}
+
+/// Lo que cubre de cada pixel una linea de `grosor` con puntas redondas, en una caja de 16 llevada a `n` pixeles.
+fn linea(n: i32, puntos: &[Punto], grosor: f64) -> Vec<f64> {
     let k = n as f64 / 16.0;
-    // Se dibuja en blanco sobre negro: cada pixel es la cobertura.
-    let capa = |f: &dyn Fn(&mut Lienzo)| -> Vec<u32> {
-        let Some(mut l) = Lienzo::nuevo(n, n, 1.0) else { return vec![0; (n * n) as usize] };
-        l.limpiar(0);
-        f(&mut l);
-        l.copiar(0.0, 0.0, n as f64, n as f64).iter().map(|p| p & 255).collect()
+    let g = (grosor * k).max(1.0) / 2.0;
+    (0..n * n).map(|i| {
+        let (x, y) = ((i % n) as f64 + 0.5, (i / n) as f64 + 0.5);
+        let d = puntos.windows(2).map(|p| {
+            let ((ax, ay), (bx, by)) = ((p[0].0 * k, p[0].1 * k), (p[1].0 * k, p[1].1 * k));
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+            (x - ax - t * dx).hypot(y - ay - t * dy)
+        });
+        (g + 0.5 - d.fold(f64::MAX, f64::min)).clamp(0.0, 1.0)
+    }).collect()
+}
+
+const TRAZO: f64 = 1.15;
+/// Contorno del altavoz.
+const ALTAVOZ: [Punto; 7] = [(1.3, 6.1), (3.4, 6.1), (6.9, 3.1), (6.9, 12.9), (3.4, 9.9), (1.3, 9.9), (1.3, 6.1)];
+
+fn unir(a: &mut [f64], b: &[f64], fuerza: f64) {
+    a.iter_mut().zip(b).for_each(|(a, b)| *a = a.max(b * fuerza));
+}
+
+fn tenir(forma: &[f64], tinta: u32) -> Vec<u32> {
+    forma.iter().map(|a| ((a * 255.0).round() as u32) << 24 | tinta).collect()
+}
+
+fn tinta(barra_oscura: bool) -> u32 {
+    if barra_oscura { 0xFF_FFFF } else { 0x1D_1814 }
+}
+
+/// Altavoz a linea fina, como los iconos de Windows 11 y del color de la barra, con tantas ondas encendidas como volumen haya.
+fn pixeles_sonido(n: i32, barra_oscura: bool, nivel: Nivel) -> Vec<u32> {
+    let mut f = linea(n, &ALTAVOZ, TRAZO);
+    match nivel {
+        Nivel::Barras(b) => (0..3).for_each(|i| unir(&mut f, &linea(n, &arco((6.4, 8.0), 3.4 + 2.5 * i as f64, -40.0, 40.0), TRAZO), if i < b { 1.0 } else { 0.30 })),
+        Nivel::Mudo => [[(10.0, 6.0), (14.0, 10.0)], [(14.0, 6.0), (10.0, 10.0)]].iter().for_each(|p| unir(&mut f, &linea(n, p, TRAZO), 1.0)),
+    }
+    tenir(&f, tinta(barra_oscura))
+}
+
+/// Lo que cuenta el icono del microfono.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Voz {
+    Libre,
+    EnUso,
+    Muda,
+}
+
+/// Microfono a linea fina: relleno y verde si alguien lo usa, tachado y rojo si esta en silencio.
+fn pixeles_micro(n: i32, barra_oscura: bool, voz: Voz) -> Vec<u32> {
+    let mut capsula = arco((8.0, 4.0), 2.4, 180.0, 360.0);
+    capsula.extend(arco((8.0, 7.6), 2.4, 0.0, 180.0));
+    capsula.push(capsula[0]);
+    let mut f = linea(n, &capsula, TRAZO);
+    if voz == Voz::EnUso {
+        unir(&mut f, &linea(n, &[(8.0, 4.0), (8.0, 7.6)], 4.8), 1.0);
+    }
+    unir(&mut f, &linea(n, &arco((8.0, 7.6), 4.9, 0.0, 180.0), TRAZO), 1.0);
+    unir(&mut f, &linea(n, &[(8.0, 12.5), (8.0, 14.7)], TRAZO), 1.0);
+    if voz == Voz::Muda {
+        let raya = [(2.4, 2.2), (13.6, 13.8)];
+        f.iter_mut().zip(linea(n, &raya, 3.4)).for_each(|(a, b)| *a *= 1.0 - b); // aire a los lados de la raya
+        unir(&mut f, &linea(n, &raya, 1.35), 1.0);
+    }
+    let color = match (voz, barra_oscura) {
+        (Voz::Libre, o) => tinta(o),
+        (Voz::EnUso, true) => 0x4A_DE80,
+        (Voz::EnUso, false) => 0x15_6E36,
+        (Voz::Muda, true) => 0xFA_8080,
+        (Voz::Muda, false) => 0xB0_1A1A,
     };
-    let barra = |l: &mut Lienzo, i: u8, a: f64| {
-        let ancho = (2.0 * k).floor();
-        let mut alto = ((4 + 4 * i) as f64 * k).round();
-        alto += (n as f64 - alto) % 2.0; // misma paridad que el icono: queda centrada en pixeles enteros
-        l.rrect(((8 + 3 * i) as f64 * k).round(), (n as f64 - alto) / 2.0, ancho, alto, ancho * 0.4, 0xFF_FFFF, a);
-    };
-    let forma = capa(&|l| {
-        l.trazado(ALTAVOZ, k, 0xFF_FFFF);
-        match nivel {
-            Nivel::Barras(b) => (0..3).for_each(|i| barra(l, i, if i < b { 1.0 } else { 0.38 })),
-            Nivel::Mudo => EQUIS.iter().for_each(|d| l.trazado(d, k, 0xFF_FFFF)),
-        }
-    });
-    let tinta = if barra_oscura { 0xFF_FFFF } else { 0x1D_1814 };
-    forma.iter().map(|a| a << 24 | tinta).collect()
+    tenir(&f, color)
 }
 
 pub unsafe fn crear_icono_sonido(n: i32, barra_oscura: bool, nivel: Nivel) -> HANDLE {
     icono_de(&pixeles_sonido(n, barra_oscura, nivel), n)
 }
 
-/// Rectangulo en pantalla del icono del mezclador, si se ve.
-pub unsafe fn rect_sonido(hwnd: HWND) -> Option<RECT> {
+pub unsafe fn crear_icono_micro(n: i32, barra_oscura: bool, voz: Voz) -> HANDLE {
+    icono_de(&pixeles_micro(n, barra_oscura, voz), n)
+}
+
+/// Rectangulo en pantalla del icono `id`, si se ve.
+pub unsafe fn rect(hwnd: HWND, id: u32) -> Option<RECT> {
     let mut r = RECT::default();
-    let cual = NOTIFYICONIDENTIFIER { cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd, uID: SONIDO, guidItem: [0; 4] };
+    let cual = NOTIFYICONIDENTIFIER { cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd, uID: id, guidItem: [0; 4] };
     (Shell_NotifyIconGetRect(&cual, &mut r) == 0).then_some(r)
 }
 
@@ -120,6 +177,48 @@ pub unsafe fn anadir(hwnd: HWND, id: u32, icono: HANDLE, texto: &str) -> bool {
     let mut d = datos(hwnd, id, icono, texto);
     // Tras un tiempo de espera agotado puede haber quedado puesto: entonces ADD falla siempre y MODIFY funciona.
     Shell_NotifyIconW(NIM_ADD, &mut d) != 0 || Shell_NotifyIconW(NIM_MODIFY, &mut d) != 0
+}
+
+/// Donde Windows 11 apunta que iconos se ven en la barra y cuales van a la flecha de iconos ocultos.
+const ICONOS: &str = "Control Panel\\NotifyIconSettings";
+
+/// Saca de la flecha de iconos ocultos los iconos `ids` de este ejecutable: Windows esconde todo icono nuevo. Solo se llama
+/// cuando la persona lo pide. false si Windows no tiene apuntado ninguno (Windows 10, o el icono aun no se ha puesto).
+pub unsafe fn a_la_vista(ids: &[u32]) -> bool {
+    const HKCU: usize = 0x8000_0001;
+    let yo = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut raiz = 0;
+    if RegOpenKeyExW(HKCU, w(ICONOS).as_ptr(), 0, 8, &mut raiz) != 0 { // KEY_ENUMERATE_SUB_KEYS
+        return false;
+    }
+    let mut hechos = 0;
+    for i in 0..2000 {
+        let (mut b, mut tam) = ([0u16; 256], 256u32);
+        if RegEnumKeyExW(raiz, i, b.as_mut_ptr(), &mut tam, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+            break;
+        }
+        let sub = w(&format!("{ICONOS}\\{}", String::from_utf16_lossy(&b[..tam as usize])));
+        let (mut ruta, mut tr) = ([0u16; 600], 1200u32);
+        let (mut id, mut ti) = (0u32, 4u32);
+        // RRF_RT_REG_SZ y RRF_RT_REG_DWORD
+        let suyo = RegGetValueW(HKCU, sub.as_ptr(), w("ExecutablePath").as_ptr(), 2, std::ptr::null_mut(), ruta.as_mut_ptr() as *mut c_void, &mut tr) == 0
+            && RegGetValueW(HKCU, sub.as_ptr(), w("UID").as_ptr(), 0x10, std::ptr::null_mut(), &mut id as *mut u32 as *mut c_void, &mut ti) == 0
+            && ids.contains(&id)
+            && es_este(&String::from_utf16_lossy(&ruta[..ruta.iter().position(|c| *c == 0).unwrap_or(600)]), &yo);
+        if suyo && RegSetKeyValueW(HKCU, sub.as_ptr(), w("IsPromoted").as_ptr(), 4, &1u32 as *const u32 as *const c_void, 4) == 0 {
+            hechos += 1;
+        }
+    }
+    RegCloseKey(raiz);
+    hechos > 0
+}
+
+/// `ruta`: como la apunta Windows, a veces con el nombre interno de la carpeta delante ({6D80...}\Ascua\ascua.exe).
+fn es_este(ruta: &str, yo: &str) -> bool {
+    match ruta.strip_prefix('{').and_then(|r| r.split_once('}')) {
+        Some((_, resto)) => resto.len() > 1 && yo.to_lowercase().ends_with(&resto.to_lowercase()),
+        None => !ruta.is_empty() && ruta.eq_ignore_ascii_case(yo),
+    }
 }
 
 /// Cambia el dibujo y el texto de un icono ya puesto.
@@ -174,14 +273,30 @@ mod pruebas {
     }
 
     #[test]
-    fn el_icono_del_mezclador_es_nitido_en_cada_escala() {
+    fn los_iconos_del_reloj_caben_y_se_distinguen_en_cada_escala() {
         for n in [16, 20, 24, 32, 40, 48, 64] {
-            let px = pixeles_sonido(n, true, Nivel::Barras(3));
-            // La fila central cruza las tres barras: cada una de un color pleno, sin columnas a medias.
-            let fila = &px[(n / 2 * n + n / 2) as usize..((n / 2 + 1) * n) as usize];
-            assert!(fila.iter().all(|p| matches!(p >> 24, 0 | 255)), "borroso a {n}");
-            assert_eq!(fila.iter().filter(|p| **p == 0xFFFF_FFFF).count() as i32, 3 * (n / 8), "barras desiguales a {n}");
+            let todos: Vec<Vec<u32>> = [Nivel::Barras(0), Nivel::Barras(1), Nivel::Barras(2), Nivel::Barras(3), Nivel::Mudo].map(|v| pixeles_sonido(n, true, v)).into_iter()
+                .chain([Voz::Libre, Voz::EnUso, Voz::Muda].map(|v| pixeles_micro(n, true, v))).collect();
+            for (i, px) in todos.iter().enumerate() {
+                let llenos = px.iter().filter(|p| **p >> 24 > 150).count();
+                assert!(llenos as i32 >= n, "icono {i} apagado a {n}: {llenos}");
+                // Nada cortado por el borde.
+                let borde = (0..n * n).filter(|k| k % n == 0 || k % n == n - 1 || k / n == 0 || k / n == n - 1).map(|k| px[k as usize] >> 24).max();
+                assert!(borde < Some(140), "icono {i} cortado a {n}: {borde:?}");
+                assert!(todos[..i].iter().all(|o| o != px), "icono {i} repetido a {n}");
+            }
         }
+    }
+
+    #[test]
+    fn se_reconoce_el_icono_propio() {
+        let yo = r"C:\Program Files\Ascua\ascua.exe";
+        assert!(es_este(r"c:\program files\ascua\ASCUA.exe", yo) && es_este(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Ascua\ascua.exe", yo));
+        for otro in [r"D:\Ascua\app\ascua.exe", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Otra\ascua.exe", "{6D809377}", "{", ""] {
+            assert!(!es_este(otro, yo), "{otro}");
+        }
+        // Un icono que no existe no toca nada.
+        assert!(!unsafe { a_la_vista(&[987_654]) });
     }
 
     /// Hoja con los estados del icono: `ASCUA_SALIDA=<carpeta> cargo test --release -- --ignored exporta_sonido`
@@ -194,6 +309,10 @@ mod pruebas {
                 for (k, v) in [Nivel::Barras(0), Nivel::Barras(1), Nivel::Barras(2), Nivel::Barras(3), Nivel::Mudo].into_iter().enumerate() {
                     let b: Vec<u8> = pixeles_sonido(n, osc, v).iter().flat_map(|p| p.to_le_bytes()).collect();
                     std::fs::write(format!("{ruta}/sonido-{n}-{o}-{k}.raw"), b).unwrap();
+                }
+                for (k, v) in [Voz::Libre, Voz::EnUso, Voz::Muda].into_iter().enumerate() {
+                    let b: Vec<u8> = pixeles_micro(n, osc, v).iter().flat_map(|p| p.to_le_bytes()).collect();
+                    std::fs::write(format!("{ruta}/sonido-{n}-{o}-{}.raw", k + 5), b).unwrap();
                 }
             }
         }

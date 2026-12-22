@@ -4,27 +4,31 @@ Creada por Ryu. © 2026 Ryu. Todos los derechos reservados (ver LICENCIA.txt).
 
 QUÉ HACE
 - Mirador: panel en el escritorio con hora, procesador, memoria, gráfica, todos los discos, red, batería y los programas que más usan el equipo. Se mueve con el ratón, tiene tres tamaños y puede dibujar el último minuto.
-- Barra de tareas: ocho estilos (los que recortan la barra, con borde fino), tres niveles de transparencia y ocultarla mientras no se usa. La transparencia también aclara un poco los iconos.
+- Barra de tareas: ocho estilos (los que recortan la barra, con borde fino), tres niveles de transparencia, ocultarla mientras no se usa y, en las versiones de Windows 11 que lo permiten, ponerla abajo, arriba o a un lado.
+- Isla dinámica: una píldora con la hora que se abre al acercar el ratón. Trae volumen, música, micrófono, calendario, clima, temporizador, recordatorios y estado del equipo. La rueda del ratón pasa de una página a otra. Se apaga o se cambia de sitio en Gestión, Isla dinámica.
 - Sonido: mezclador junto al reloj con el volumen de cada aplicación. La rueda del ratón sobre el icono sube o baja; el clic central silencia.
-- Apariencia: tema claro, oscuro o el de Windows, y un tono de color.
+- Micrófono: icono verde si alguien te escucha y rojo en silencio. Dice qué aplicaciones lo usan y lo silencia para todas o para una. Al cerrar Ascua se devuelve como estaba.
+- Apariencia: tema claro, oscuro o el de Windows, y el color del fondo de pantalla o uno fijo.
 - Perfiles: guarda hasta tres formas de tener Ascua y cambia entre ellas con un clic.
-- Avisos y atajos: notificación si el equipo se calienta o un disco se llena, y atajos con Ctrl + Alt + Mayús (M Mirador, V mezclador, P siguiente perfil). Vienen apagados.
+- Avisos y atajos: notificación si el equipo se calienta o un disco se llena, y atajos con Ctrl + Alt + Mayús (M Mirador, V mezclador, P siguiente perfil, C isla, S silenciar el micrófono). Vienen apagados.
 - Se detiene sola cuando algo la tapa o hay un juego a pantalla completa.
 - Español, inglés y portugués: se cambia en General.
 
 CÓMO SE ABRE
-El zorro está junto al reloj. Si no lo ves, búscalo en la flecha de iconos ocultos. También sirve abrir Ascua desde el menú Inicio.
+El zorro está junto al reloj. Si no lo ves, búscalo en la flecha de iconos ocultos. ¿No ves el del sonido o el del micrófono? En los ajustes, Sonido y micrófono, pulsa Dejarlos en la barra. También sirve abrir Ascua desde el menú Inicio.
 
 CÓMO SE QUITA
 Configuración de Windows, Aplicaciones, Aplicaciones instaladas, Ascua, Desinstalar.
 
 PRIVACIDAD
-Ascua no usa internet, no envía datos y no necesita cuenta. Solo guarda tus ajustes en %LOCALAPPDATA%\Ascua.
+Ascua no necesita cuenta y no te rastrea. Tus ajustes y recordatorios se guardan solo en %LOCALAPPDATA%\Ascua.
+Solo usa internet para el clima, que viene apagado. Si lo enciendes, envía a Open-Meteo.com la ciudad que escribes y su ubicación, y pide el tiempo cada media hora.
 
 REQUISITOS Y LÍMITES
 - Windows 11 de 64 bits. Se instala también en Windows 10 (versión 2004 o posterior), pero ahí no se ha probado.
 - La temperatura del procesador desde la placa solo funciona en placas ASUS con chip NCT6798D. En las demás no se ofrece. Solo lee: nunca cambia nada.
-- Los estilos de la barra y Ocultar actúan sobre la barra del monitor principal.
+- Los estilos de la barra y Ocultar actúan sobre la barra del monitor principal. Con la barra a un lado, los bloques y Ocultar esperan a que vuelva arriba o abajo.
+- Los recordatorios suenan con Ascua abierta. Si estaba cerrada a esa hora, avisa al abrirla.
 - Mover el Mirador a otro monitor y la lectura de la batería están hechos, pero no se han probado en equipos reales.
 - Un lector de pantalla puede usar las ventanas y el mezclador, pero no lee las cifras del panel del escritorio.
 - Si cambias la escala de Windows, cierra Ascua y ábrela otra vez.
@@ -37,27 +41,31 @@ Created by Ryu. © 2026 Ryu. All rights reserved (see LICENCIA.txt).
 
 WHAT IT DOES
 - Dashboard: a desktop panel with the time, processor, memory, graphics, every disk, network, battery and the heaviest programs. You can move it with the mouse, it has three sizes and it can graph the last minute.
-- Taskbar: eight styles (the ones that cut the bar out have a fine border), three transparency levels, and hiding it while it is not in use. Transparency also lightens the icons a little.
+- Taskbar: eight styles (the ones that cut the bar out have a fine border), three transparency levels, hiding it while it is not in use and, on the Windows 11 versions that allow it, placing it at the bottom, top or side.
+- Dynamic island: a pill with the time that opens when the mouse gets close. It has volume, music, microphone, calendar, weather, timer, reminders and computer status. The mouse wheel moves between pages. Turn it off or move it in settings, Dynamic island.
 - Sound: a mixer next to the clock with the volume of each app. The mouse wheel over the icon turns it up or down; a middle click mutes.
-- Appearance: light, dark or the Windows theme, and a color tint.
+- Microphone: a green icon if someone is listening and red when muted. It tells you which apps use it and mutes it for all or one. When Ascua closes, it is left as it was.
+- Appearance: light, dark or the Windows theme, and the wallpaper color or a fixed one.
 - Profiles: save up to three ways of having Ascua and switch between them with one click.
-- Alerts and shortcuts: a notification if the computer gets hot or a disk fills up, and shortcuts with Ctrl + Alt + Shift (M Dashboard, V mixer, P next profile). They are off by default.
+- Alerts and shortcuts: a notification if the computer gets hot or a disk fills up, and shortcuts with Ctrl + Alt + Shift (M Dashboard, V mixer, P next profile, C island, S mute the microphone). They are off by default.
 - It pauses by itself when something covers it or a game runs in full screen.
 - Spanish, English and Portuguese: change it in General.
 
 HOW TO OPEN IT
-The fox is next to the clock. If you cannot see it, look behind the hidden icons arrow. You can also open Ascua from the Start menu.
+The fox is next to the clock. If you cannot see it, look behind the hidden icons arrow. Can't see the sound or microphone icon? In the settings, under Sound and microphone, press Keep on the taskbar. You can also open Ascua from the Start menu.
 
 HOW TO REMOVE IT
 Windows Settings, Apps, Installed apps, Ascua, Uninstall.
 
 PRIVACY
-Ascua does not use the internet, sends no data and needs no account. It only keeps your settings in %LOCALAPPDATA%\Ascua.
+Ascua needs no account and does not track you. Your settings and reminders are kept only in %LOCALAPPDATA%\Ascua.
+It only uses the internet for the weather, which is off by default. If you turn it on, it sends Open-Meteo.com the city you type and its location, and asks for the weather every half hour.
 
 REQUIREMENTS AND LIMITS
 - 64-bit Windows 11. It also installs on Windows 10 (version 2004 or later), but it has not been tested there.
 - Processor temperature from the motherboard only works on ASUS boards with the NCT6798D chip. On others it is not offered. It only reads: it never changes anything.
-- Taskbar styles and Hide act on the taskbar of the main monitor.
+- Taskbar styles and Hide act on the taskbar of the main monitor. With the taskbar on a side, blocks and Hide wait until it is back at the top or bottom.
+- Reminders need Ascua open. If it was closed at that time, it tells you when it opens.
 - Moving the Dashboard to another monitor and the battery reading are in place, but have not been tested on real hardware.
 - A screen reader can use the windows and the mixer, but it does not read the figures on the desktop panel.
 - If you change the Windows scale, close Ascua and open it again.
@@ -70,27 +78,31 @@ Criado por Ryu. © 2026 Ryu. Todos os direitos reservados (ver LICENCIA.txt).
 
 O QUE FAZ
 - Painel: na área de trabalho, com hora, processador, memória, placa de vídeo, todos os discos, rede, bateria e os programas que mais usam o computador. Pode ser movido com o mouse, tem três tamanhos e pode desenhar o último minuto.
-- Barra de tarefas: oito estilos (os que recortam a barra, com borda fina), três níveis de transparência e ocultá-la enquanto não é usada. A transparência também clareia um pouco os ícones.
+- Barra de tarefas: oito estilos (os que recortam a barra, com borda fina), três níveis de transparência, ocultá-la enquanto não é usada e, nas versões do Windows 11 que permitem, colocá-la embaixo, em cima ou de lado.
+- Ilha dinâmica: uma pílula com a hora que abre ao aproximar o mouse. Traz volume, música, microfone, calendário, clima, timer, lembretes e estado do computador. A roda do mouse passa de uma página a outra. Desligue ou mude de lugar nas configurações, Ilha dinâmica.
 - Som: mixer ao lado do relógio com o volume de cada aplicativo. A roda do mouse sobre o ícone aumenta ou diminui; o clique do meio silencia.
-- Aparência: tema claro, escuro ou o do Windows, e um tom de cor.
+- Microfone: ícone verde se alguém escuta você e vermelho no mudo. Diz quais aplicativos o usam e o silencia para todos ou para um. Ao fechar o Ascua, volta como estava.
+- Aparência: tema claro, escuro ou o do Windows, e a cor do papel de parede ou uma fixa.
 - Perfis: guarde até três formas de ter o Ascua e troque entre elas com um clique.
-- Avisos e atalhos: notificação se o computador esquentar ou um disco encher, e atalhos com Ctrl + Alt + Shift (M Painel, V mixer, P próximo perfil). Vêm desligados.
+- Avisos e atalhos: notificação se o computador esquentar ou um disco encher, e atalhos com Ctrl + Alt + Shift (M Painel, V mixer, P próximo perfil, C ilha, S silenciar o microfone). Vêm desligados.
 - Pausa sozinho quando algo o cobre ou há um jogo em tela cheia.
 - Espanhol, inglês e português: mude em Geral.
 
 COMO ABRIR
-A raposa fica ao lado do relógio. Se não a vir, procure na seta de ícones ocultos. Também dá para abrir o Ascua pelo menu Iniciar.
+A raposa fica ao lado do relógio. Se não a vir, procure na seta de ícones ocultos. Não vê o do som ou o do microfone? Nos ajustes, em Som e microfone, clique em Deixar na barra. Também dá para abrir o Ascua pelo menu Iniciar.
 
 COMO REMOVER
 Configurações do Windows, Aplicativos, Aplicativos instalados, Ascua, Desinstalar.
 
 PRIVACIDADE
-O Ascua não usa internet, não envia dados e não exige conta. Só guarda seus ajustes em %LOCALAPPDATA%\Ascua.
+O Ascua não exige conta e não rastreia você. Seus ajustes e lembretes ficam só em %LOCALAPPDATA%\Ascua.
+Só usa internet para o clima, que vem desligado. Se você o ligar, envia ao Open-Meteo.com a cidade digitada e sua localização, e pede o clima a cada meia hora.
 
 REQUISITOS E LIMITES
 - Windows 11 de 64 bits. Também instala no Windows 10 (versão 2004 ou posterior), mas não foi testado nele.
 - A temperatura do processador pela placa-mãe só funciona em placas ASUS com o chip NCT6798D. Nas demais não é oferecida. Só lê: nunca muda nada.
-- Os estilos da barra e Ocultar atuam na barra do monitor principal.
+- Os estilos da barra e Ocultar atuam na barra do monitor principal. Com a barra de lado, os blocos e Ocultar esperam ela voltar para cima ou para baixo.
+- Os lembretes tocam com o Ascua aberto. Se estava fechado nessa hora, avisa ao abrir.
 - Mover o Painel para outro monitor e a leitura da bateria estão prontos, mas não foram testados em equipamentos reais.
 - Um leitor de tela pode usar as janelas e o mixer, mas não lê os números do painel da área de trabalho.
 - Se mudar a escala do Windows, feche o Ascua e abra de novo.

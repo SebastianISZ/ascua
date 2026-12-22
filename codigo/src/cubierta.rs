@@ -63,3 +63,17 @@ pub unsafe fn pantalla_completa() -> bool {
         false
     }
 }
+
+/// true si la ventana `h` (la que se esta usando) pisa el sitio `r`. El escritorio y la barra no cuentan.
+pub unsafe fn ocupa(h: HWND, r: &RECT) -> bool {
+    let (mut v, mut b) = (RECT::default(), [0u16; 40]);
+    if h.is_null() || IsIconic(h) != 0 || GetWindowRect(h, &mut v) == 0 {
+        return false;
+    }
+    let n = GetClassNameW(h, b.as_mut_ptr(), 40);
+    let clase = String::from_utf16_lossy(&b[..n.clamp(0, 40) as usize]);
+    if matches!(clase.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow") {
+        return false;
+    }
+    v.left < r.right && v.right > r.left && v.top < r.bottom && v.bottom > r.top
+}

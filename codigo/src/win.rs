@@ -76,6 +76,7 @@ pub type WINEVENTPROC = Option<unsafe extern "system" fn(HANDLE, u32, HWND, i32,
 pub const NULLREGION: i32 = 1;
 pub const GWL_EXSTYLE: i32 = -20;
 pub const GW_HWNDNEXT: u32 = 2;
+pub const GW_HWNDPREV: u32 = 3;
 pub const DWMWA_CLOAKED: u32 = 14;
 pub const IDLE_PRIORITY_CLASS: u32 = 0x40;
 pub const NORMAL_PRIORITY_CLASS: u32 = 0x20;
@@ -83,6 +84,7 @@ pub const PROCESS_POWER_THROTTLING: i32 = 4;
 pub const WM_ACTIVATE: u32 = 6;
 pub const WM_SETICON: u32 = 0x80;
 pub const WM_KEYDOWN: u32 = 0x100;
+pub const WM_CHAR: u32 = 0x102;
 pub const WM_NCHITTEST: u32 = 0x84;
 pub const WM_MOUSEMOVE: u32 = 0x200;
 pub const WM_LBUTTONDOWN: u32 = 0x201;
@@ -98,6 +100,10 @@ pub const SPI_GETWORKAREA: u32 = 0x30;
 pub const IDC_ARROW: usize = 32512;
 pub const VK_ESCAPE: usize = 27;
 pub const VK_TAB: usize = 9;
+pub const VK_BACK: usize = 8;
+pub const VK_END: usize = 35;
+pub const VK_HOME: usize = 36;
+pub const VK_DELETE: usize = 46;
 pub const VK_LEFT: usize = 37;
 pub const VK_UP: usize = 38;
 pub const VK_RIGHT: usize = 39;
@@ -153,7 +159,7 @@ pub struct SIZE {
 }
 
 #[repr(C)]
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct RECT {
     pub left: i32,
     pub top: i32,
@@ -425,6 +431,10 @@ extern "system" {
     pub fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
     pub fn GetTimeFormatEx(locale: *const u16, flags: u32, hora: *const SYSTEMTIME, formato: *const u16, salida: *mut u16, tam: i32) -> i32;
     pub fn GetDateFormatEx(locale: *const u16, flags: u32, fecha: *const SYSTEMTIME, formato: *const u16, salida: *mut u16, tam: i32, calendario: *const u16) -> i32;
+    pub fn GetLocaleInfoEx(locale: *const u16, que: u32, salida: *mut u16, tam: i32) -> i32;
+    pub fn GlobalLock(h: HANDLE) -> *mut c_void;
+    pub fn GlobalUnlock(h: HANDLE) -> BOOL;
+    pub fn GlobalSize(h: HANDLE) -> usize;
     pub fn GetModuleHandleW(lpModuleName: *const u16) -> HANDLE;
     pub fn CreateMutexW(attr: *mut c_void, inicial: BOOL, nombre: *const u16) -> HANDLE;
     pub fn GetLastError() -> u32;
@@ -584,6 +594,12 @@ api! { "user32.dll";
     fn ReleaseDC(h: HWND, dc: HDC) -> i32;
     fn ReleaseCapture() -> BOOL;
     fn RegisterRawInputDevices(cuales: *const RAWINPUTDEVICE, n: u32, tam: u32) -> BOOL;
+    fn PrintWindow(h: HWND, dc: HDC, que: u32) -> BOOL;
+    fn GetAsyncKeyState(tecla: i32) -> i16;
+    fn GetWindowThreadProcessId(h: HWND, pid: *mut u32) -> u32;
+    fn OpenClipboard(h: HWND) -> BOOL;
+    fn CloseClipboard() -> BOOL;
+    fn GetClipboardData(formato: u32) -> HANDLE;
     fn GetRawInputData(entrada: isize, que: u32, datos: *mut c_void, tam: *mut u32, cabecera: u32) -> u32;
 }
 
@@ -628,6 +644,36 @@ api! { "gdiplus.dll";
     fn GdipGetImageHeight(imagen: *mut c_void, alto: *mut u32) -> i32;
     fn GdipBitmapGetPixel(bitmap: *mut c_void, x: i32, y: i32, color: *mut u32) -> i32;
     fn GdipDisposeImage(imagen: *mut c_void) -> i32;
+    fn GdipCreateBitmapFromStream(flujo: *mut c_void, bitmap: *mut *mut c_void) -> i32;
+    fn GdipCreateBitmapFromScan0(ancho: i32, alto: i32, fila: i32, formato: i32, datos: *mut c_void, bitmap: *mut *mut c_void) -> i32;
+    fn GdipGetImageGraphicsContext(imagen: *mut c_void, g: *mut *mut c_void) -> i32;
+    fn GdipSetInterpolationMode(g: *mut c_void, modo: i32) -> i32;
+    fn GdipSetPixelOffsetMode(g: *mut c_void, modo: i32) -> i32;
+    fn GdipDrawImageRectRectI(g: *mut c_void, imagen: *mut c_void, x: i32, y: i32, w: i32, h: i32, x1: i32, y1: i32, w1: i32, h1: i32, unidad: i32, atributos: *const c_void, f: usize, dato: *mut c_void) -> i32;
+    fn GdipDeleteGraphics(g: *mut c_void) -> i32;
+}
+
+api! { "combase.dll";
+    fn RoGetActivationFactory(clase: *mut c_void, interfaz: *const c_void, salida: *mut *mut c_void) -> i32;
+    fn WindowsCreateString(t: *const u16, n: u32, salida: *mut *mut c_void) -> i32;
+    fn WindowsDeleteString(t: *mut c_void) -> i32;
+    fn WindowsGetStringRawBuffer(t: *mut c_void, n: *mut u32) -> *const u16;
+}
+
+api! { "shcore.dll";
+    fn CreateStreamOverRandomAccessStream(de: *mut c_void, interfaz: *const c_void, salida: *mut *mut c_void) -> i32;
+}
+
+api! { "winhttp.dll";
+    fn WinHttpOpen(agente: *const u16, acceso: u32, proxy: *const u16, sin_proxy: *const u16, flags: u32) -> *mut c_void;
+    fn WinHttpSetTimeouts(h: *mut c_void, nombre: i32, conexion: i32, envio: i32, espera: i32) -> BOOL;
+    fn WinHttpConnect(h: *mut c_void, servidor: *const u16, puerto: u16, nada: u32) -> *mut c_void;
+    fn WinHttpOpenRequest(h: *mut c_void, verbo: *const u16, ruta: *const u16, version: *const u16, de: *const u16, tipos: *const *const u16, flags: u32) -> *mut c_void;
+    fn WinHttpSendRequest(h: *mut c_void, cabeceras: *const u16, n: u32, datos: *const c_void, tam: u32, total: u32, contexto: usize) -> BOOL;
+    fn WinHttpReceiveResponse(h: *mut c_void, nada: *mut c_void) -> BOOL;
+    fn WinHttpQueryHeaders(h: *mut c_void, que: u32, nombre: *const u16, datos: *mut c_void, tam: *mut u32, i: *mut u32) -> BOOL;
+    fn WinHttpReadData(h: *mut c_void, datos: *mut c_void, tam: u32, leidos: *mut u32) -> BOOL;
+    fn WinHttpCloseHandle(h: *mut c_void) -> BOOL;
 }
 
 api! { "ole32.dll";
@@ -667,6 +713,9 @@ api! { "advapi32.dll";
     fn OpenProcessToken(proceso: HANDLE, acceso: u32, ficha: *mut HANDLE) -> BOOL;
     fn GetTokenInformation(ficha: HANDLE, clase: i32, datos: *mut c_void, tam: u32, usado: *mut u32) -> BOOL;
     fn ConvertStringSecurityDescriptorToSecurityDescriptorW(texto: *const u16, revision: u32, salida: *mut *mut c_void, tam: *mut u32) -> BOOL;
+    fn RegEnumKeyExW(clave: usize, i: u32, nombre: *mut u16, tam: *mut u32, nada: *mut u32, clase: *mut u16, tam_clase: *mut u32, fecha: *mut u64) -> i32;
+    fn RegOpenKeyExW(clave: usize, sub: *const u16, opciones: u32, acceso: u32, salida: *mut usize) -> i32;
+    fn RegCloseKey(clave: usize) -> i32;
     fn RegDeleteTreeW(clave: usize, sub: *const u16) -> i32;
     fn RegGetValueW(clave: usize, sub: *const u16, valor: *const u16, flags: u32, tipo: *mut u32, datos: *mut c_void, tam: *mut u32) -> i32;
 }
