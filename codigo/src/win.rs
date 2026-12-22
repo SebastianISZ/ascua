@@ -445,6 +445,11 @@ extern "system" {
     pub fn CreateMutexW(attr: *mut c_void, inicial: BOOL, nombre: *const u16) -> HANDLE;
     pub fn GetLastError() -> u32;
     pub fn CloseHandle(h: HANDLE) -> BOOL;
+    pub fn CreateEventW(attr: *mut c_void, manual: BOOL, inicial: BOOL, nombre: *const u16) -> HANDLE;
+    pub fn SetEvent(h: HANDLE) -> BOOL;
+    pub fn ResetEvent(h: HANDLE) -> BOOL;
+    pub fn OpenMutexW(acceso: u32, heredar: BOOL, nombre: *const u16) -> HANDLE;
+    pub fn WaitForMultipleObjects(n: u32, h: *const HANDLE, todos: BOOL, ms: u32) -> u32;
     pub fn WaitForSingleObject(h: HANDLE, ms: u32) -> u32;
     pub fn GetExitCodeProcess(h: HANDLE, codigo: *mut u32) -> BOOL;
     pub fn OpenProcess(acceso: u32, heredar: BOOL, pid: u32) -> HANDLE;

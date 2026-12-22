@@ -2114,6 +2114,12 @@ fn main() {
     unsafe {
         let clase = w(CLASE);
         let arg = std::env::args().nth(1);
+        if arg.as_deref() == Some(guardia::LANZAR) {
+            if let Some(pid) = std::env::args().nth(2).and_then(|p| p.parse().ok()) {
+                guardia::lanzar(pid);
+            }
+            return;
+        }
         if arg.as_deref() == Some(guardia::ARGUMENTO) {
             if let Some(pid) = std::env::args().nth(2).and_then(|p| p.parse().ok()) {
                 guardia::vigilar(pid);
