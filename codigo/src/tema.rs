@@ -351,7 +351,7 @@ fn debe_muestrear_motor(antes: &str, visto: &str, ahora: &str) -> bool {
 }
 
 /// Luz de un color como la percibe el ojo, de 0 a 1 (la que usan las normas de contraste).
-fn luz(c: Color) -> f64 {
+pub fn luz(c: Color) -> f64 {
     let f = |v: u32| {
         let x = (v & 255) as f64 / 255.0;
         if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }

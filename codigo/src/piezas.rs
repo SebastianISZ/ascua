@@ -9,6 +9,7 @@ use crate::tema::*;
 pub fn barra_gruesa(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), v: f64, mudo: bool, encima: bool, dentro: impl Fn(&mut Lienzo, Color, Color)) {
     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     l.rrect(x, y, w, h, r, PISTA(), 1.0);
+    l.velo(x, y, w, h, r, CARBON_FIJO, (if oscuro() { 0.22 } else { 0.07 }, 0.0)); // hundida
     if mudo {
         l.rrect(x, y, w, h, r, MUDO(), 0.16);
         return dentro(l, TEXTO(), MUDO());
@@ -16,7 +17,8 @@ pub fn barra_gruesa(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), 
     dentro(l, TEXTO(), SEC());
     let corte = x + w * v;
     let vacia = l.copiar(corte, y, x + w - corte, h);
-    l.rrect(x, y, w, h, r, ACENTO(), 1.0);
+    l.rrect_deg(x, y, w, h, r, mezcla(ACENTO(), BLANCO, 0.12), mezcla(ACENTO(), ACENTO_2(), 0.45), 1.0);
+    l.filo(x, y, w, h, r);
     if encima {
         l.rrect(x, y, w, h, r, 0xFF_FFFF, 0.14);
     }
@@ -49,7 +51,8 @@ mod pruebas {
             l.limpiar(FONDO());
             barra_gruesa(&mut l, (0.0, 0.0, 200.0, 40.0, 10.0), v, false, false, |_, _, _| {});
             let fila = l.copiar(0.0, 3.0, 200.0, 1.0);
-            let llenos = fila.iter().filter(|p| **p & 0xFF_FFFF == ACENTO()).count();
+            let lejos = |p: u32, c: u32| [16, 8, 0].iter().map(|d| ((p >> d & 255) as i32 - (c >> d & 255) as i32).abs()).sum::<i32>();
+            let llenos = fila.iter().filter(|p| lejos(**p, ACENTO()) < lejos(**p, PISTA())).count();
             assert!((llenos as i32 - hasta).abs() <= 8, "{v}: {llenos}");
         }
     }

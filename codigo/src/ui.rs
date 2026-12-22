@@ -1,5 +1,5 @@
 //! Dibujo del panel con GDI sobre una DIB de 32 bits y composicion por pixel (ventana en capas).
-//! Diseno: tema claro de Ascua (crema, naranja y carbon; ver tema.rs), Cascadia Mono.
+//! Diseno: los colores, la letra y los iconos de las demas ventanas de Ascua (ver tema.rs y lienzo.rs).
 //! Se dibuja todo opaco sobre el color de fondo y despues se calcula el alfa por pixel:
 //! fondo = vidrio translucido, texto y barras = opacos, esquinas y borde = suavizados.
 
@@ -139,12 +139,24 @@ pub struct Pintor {
     f_cuerpo: HGDIOBJ,
     f_valor: HGDIOBJ,
     firma: String,
+    /// Iconos de las secciones ya dibujados sobre el fondo, y con que colores: solo se repiten si cambia el tema.
+    iconos: Vec<Vec<u32>>,
+    con: (u32, u32),
 }
+
+/// Lado del icono de cada seccion, y donde empieza el texto que lleva al lado.
+const LADO: i32 = 16;
+const TX: i32 = 38;
+/// cpu, memoria, grafica, disco, red, bateria y procesos, en `recursos/iconos.svg`.
+const ICONOS: [u8; SECCIONES] = [5, 6, 7, 8, 9, 22, 10];
 
 /// Pixel interior del panel ya premultiplicado: vidrio translucido donde solo hay fondo y opaco donde hay dibujo. El borde
 /// suavizado de una letra es fondo y tinta a la vez: solo es opaca su parte de tinta. Si no, cada letra lleva un halo del
 /// color del fondo, muy visible en el tema claro. `tinta`: distancia del fondo al color de texto mas suave.
 fn interior(v: u32, fondo: u32, vidrio: u32, pista: u32, tinta: u32) -> u32 {
+    if v >> 24 == 255 {
+        return v; // barras y graficas: ya dicen que son opacas (GDI, al escribir, deja ese byte a cero)
+    }
     let v = v & 0x00FF_FFFF;
     if v == fondo {
         return vidrio;
@@ -280,7 +292,6 @@ mod pruebas {
         }
     }
 
-    /// Los textos del panel van en mayusculas: se traducen antes de convertirlos.
     #[test]
     fn el_panel_esta_en_los_tres_idiomas() {
         let mut mal = std::collections::BTreeSet::new();
@@ -290,13 +301,11 @@ mod pruebas {
             let v = Vista { hora: "20:39", fecha: "22/12/2026", activo: &t("activo {d} d {h} h").replace("{d}", "0").replace("{h}", "5"), cpu_nombre: "Ryzen 5", ..Default::default() };
             Pintor::nuevo(1.0, TODO).render(&muestra(), &v);
             let vistos = crate::idioma::VISTOS.take();
-            for f in ["Memoria", "Descarga", "Subida", "Batería"] {
-                if !vistos.iter().any(|s| s.starts_with(&t(f).to_uppercase())) {
-                    mal.insert(format!("{idioma}: falta {}", t(f)));
+            // Cada texto pasa por la tabla al dibujarse: tiene que haberse pedido y, fuera del espanol, tener otro.
+            for f in ["Memoria", "Descarga", "Subida", "Batería", "Disco"] {
+                if !vistos.contains(f) || idioma == crate::idioma::EN && t(f) == f {
+                    mal.insert(format!("{idioma}: {f}"));
                 }
-            }
-            if idioma != crate::idioma::ES {
-                mal.extend(vistos.iter().filter(|s| ["MEMORIA", "DESCARGA", "SUBIDA", "DISCO", "BATER"].iter().any(|e| s.starts_with(e)) && idioma == crate::idioma::EN).cloned());
             }
         }
         assert!(mal.is_empty(), "{mal:#?}");
@@ -388,7 +397,7 @@ impl Pintor {
             SelectObject(dc, bmp);
             SetBkMode(dc, TRANSPARENT);
             let fuente = |px: f64, peso: i32| -> HGDIOBJ {
-                let cara = w("Cascadia Mono");
+                let cara = w(if px >= 16.0 { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" });
                 // calidad 4 = ANTIALIASED_QUALITY (escala de grises, sin ClearType: el alfa por pixel lo exige)
                 CreateFontW(-((px * escala).round() as i32), 0, 0, 0, peso, 0, 0, 0, 1, 4, 0, 4, 1, cara.as_ptr())
             };
@@ -400,12 +409,14 @@ impl Pintor {
                 alto,
                 forma,
                 s: escala,
-                f_hora: fuente(36.0, 600),
-                f_num: fuente(28.0, 600),
-                f_etq: fuente(11.0, 400),
+                f_hora: fuente(38.0, 600),
+                f_num: fuente(30.0, 600),
+                f_etq: fuente(12.0, 400),
                 f_cuerpo: fuente(12.0, 400),
-                f_valor: fuente(13.0, 600),
+                f_valor: fuente(14.0, 600),
                 firma: String::new(),
+                iconos: Vec::new(),
+                con: (0, 0),
             }
         }
     }
@@ -453,31 +464,103 @@ impl Pintor {
         (tam.cx as f64 / self.s).ceil() as i32
     }
 
-    unsafe fn barra(&self, x: i32, y: i32, ancho: i32, alto: i32, pct: f64) {
-        self.rect(x, y, ancho, alto, PISTA());
-        let p = pct.clamp(0.0, 100.0);
-        let relleno = (ancho as f64 * p / 100.0).round() as i32;
-        if relleno > 0 {
-            self.rect(x, y, relleno, alto, umbral(p));
+    /// Rectangulo redondeado y suavizado, en pixeles de verdad: `color(x, y)` da el color y cuanto tapa en cada punto.
+    unsafe fn pieza(&self, (x, y, an, al): (f64, f64, f64, f64), r: f64, color: impl Fn(f64, f64) -> (u32, f64)) {
+        GdiFlush(); // lo que GDI tenga pendiente va antes
+        let (x, y, an, al, r) = (x * self.s, y * self.s, an * self.s, al * self.s, (r * self.s).min(an * self.s / 2.0).min(al * self.s / 2.0));
+        let px = std::slice::from_raw_parts_mut(self.bits, (self.ancho * self.alto) as usize);
+        for yy in y.floor().max(0.0) as usize..(y + al).ceil().clamp(0.0, self.alto as f64) as usize {
+            for xx in x.floor().max(0.0) as usize..(x + an).ceil().clamp(0.0, self.ancho as f64) as usize {
+                let (cx, cy) = (xx as f64 + 0.5, yy as f64 + 0.5);
+                let (qx, qy) = ((cx - x - an / 2.0).abs() - (an / 2.0 - r), (cy - y - al / 2.0).abs() - (al / 2.0 - r));
+                let k = (0.5 - (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r)).clamp(0.0, 1.0);
+                let (c, a) = color(cx / self.s, cy / self.s);
+                if k * a > 0.0 {
+                    let p = &mut px[yy * self.ancho as usize + xx];
+                    let lleno = if k >= 1.0 && a >= 1.0 { 0xFF00_0000 } else { *p & 0xFF00_0000 };
+                    *p = crate::lienzo::mezcla(*p & 0xFF_FFFF, c, k * a) & 0xFF_FFFF | lleno;
+                }
+            }
+        }
+    }
+
+    unsafe fn pista(&self, x: f64, y: f64, an: f64, al: f64, r: f64) {
+        let c = crate::tema::PISTA();
+        self.pieza((x, y, an, al), r, |_, _| (c, 1.0));
+    }
+
+    /// Barra de 288 x 6 con las puntas redondas. `c`: su color, que se aclara hacia la punta.
+    unsafe fn barra(&self, y: i32, pct: f64, c: u32) {
+        self.pista(16.0, y as f64, 288.0, 6.0, 3.0);
+        let an = 288.0 * pct.clamp(0.0, 100.0) / 100.0;
+        if an > 0.0 {
+            let c = cr(c);
+            self.pieza((16.0, y as f64, an.max(6.0), 6.0), 3.0, |x, _| (crate::lienzo::mezcla(c, 0xFF_FFFF, 0.28 * (x - 16.0) / an.max(6.0)), 1.0));
         }
     }
 
     unsafe fn hilo(&self, x: i32, y: i32, ancho: i32, pct: f64) {
-        self.rect(x, y, ancho, 28, PISTA());
+        self.pista(x as f64, y as f64, ancho as f64, 28.0, 4.0);
         let p = pct.clamp(0.0, 100.0);
-        let h = (28.0 * p / 100.0).round() as i32;
-        if h > 0 {
-            self.rect(x, y + 28 - h, ancho, h, umbral(p));
+        let al = 28.0 * p / 100.0;
+        if al > 0.0 {
+            let c = cr(umbral(p));
+            // La misma forma que la pista, cortada a la altura exacta de la lectura.
+            self.pieza((x as f64, y as f64, ancho as f64, 28.0), 4.0, |_, cy| {
+                let dentro = ((cy - (y as f64 + 28.0 - al)) * self.s + 0.5).clamp(0.0, 1.0);
+                (crate::lienzo::mezcla(c, 0xFF_FFFF, 0.26 * (1.0 - (cy - y as f64) / 28.0)), dentro)
+            });
         }
     }
 
-    /// Grafica de 288 x 22: una columna por lectura, la ultima pegada a la derecha. `tope`: el valor que llena el alto.
+    /// Grafica de 288 x 22: la linea pasa por cada lectura, la ultima pegada a la derecha, con el area de debajo tenida.
+    /// `tope`: el valor que llena el alto.
     unsafe fn grafica(&self, y: i32, h: &[f32], tope: f64, avisa: bool) {
-        self.rect(16, y, 288, 22, PISTA());
-        for (i, v) in h.iter().rev().take(LECTURAS).enumerate() {
-            let p = (*v as f64 / tope.max(1.0) * 100.0).clamp(0.0, 100.0);
-            let alto = ((22.0 * p / 100.0).round() as i32).max(1);
-            self.rect(300 - i as i32 * 5, y + 22 - alto, 4, alto, if avisa { umbral(p) } else { OK() });
+        let y = y as f64;
+        self.pista(16.0, y, 288.0, 22.0, 5.0);
+        let paso = 288.0 / (LECTURAS - 1) as f64;
+        let altura = |i: usize| (h[h.len() - 1 - i] as f64 / tope.max(1.0)).clamp(0.0, 1.0);
+        let n = h.len().min(LECTURAS);
+        if n < 2 {
+            return;
+        }
+        let colores = [0.0, 70.0, 90.0].map(|p| cr(if avisa { umbral(p) } else { OK() }));
+        self.pieza((16.0, y, 288.0, 22.0), 5.0, |cx, cy| {
+            let k = (304.0 - cx) / paso; // lecturas hacia atras
+            let i = k as usize;
+            if i + 1 >= n {
+                return (0, 0.0);
+            }
+            let (a, b) = (altura(i), altura(i + 1));
+            let v = a + (b - a) * k.fract();
+            let linea = y + 20.5 - 19.0 * v; // con la mitad del trazo de margen arriba y abajo
+            // Distancia al trazo y no solo en vertical: si no, las subidas bruscas se verian mas finas.
+            let inclina = (1.0 + ((b - a) * 19.0 / paso).powi(2)).sqrt();
+            let trazo = ((0.8 - (cy - linea).abs() / inclina) * self.s + 0.5).clamp(0.0, 1.0);
+            let area = if cy > linea { 0.40 - 0.28 * (cy - y) / 22.0 } else { 0.0 };
+            (colores[if v >= 0.9 { 2 } else if v >= 0.7 { 1 } else { 0 }], trazo.max(area))
+        });
+    }
+
+    /// Dibuja el icono de una seccion. Se guardan hechos: solo se calculan al empezar y al cambiar de tema.
+    unsafe fn icono(&mut self, i: usize, y: i32) {
+        let con = (crate::tema::FONDO(), crate::tema::ACENTO_TXT());
+        if self.iconos.is_empty() || self.con != con {
+            let Some(mut l) = crate::lienzo::Lienzo::nuevo(LADO + 2, LADO + 2, self.s) else { return };
+            self.iconos = ICONOS.iter().map(|k| {
+                l.limpiar(con.0);
+                l.icono_de(*k, 1.0, 1.0, LADO as f64, con.1);
+                l.copiar(0.0, 0.0, LADO as f64 + 2.0, LADO as f64 + 2.0)
+            }).collect();
+            self.con = con;
+        }
+        GdiFlush();
+        let lado = self.iconos[i].len().isqrt();
+        let (x, y) = (self.sc(15) as usize, self.sc(y - 1).max(0) as usize);
+        let px = std::slice::from_raw_parts_mut(self.bits, (self.ancho * self.alto) as usize);
+        for (f, fila) in self.iconos[i].chunks_exact(lado.max(1)).enumerate().take((self.alto as usize).saturating_sub(y)) {
+            let a = (y + f) * self.ancho as usize + x;
+            px[a..a + lado].iter_mut().zip(fila).for_each(|(p, v)| *p = v & 0xFF_FFFF);
         }
     }
 
@@ -486,13 +569,13 @@ impl Pintor {
     }
 
     unsafe fn titulo(&self, y: i32, etiqueta: &str, valor: &str) {
-        self.texto(16, y, &t(etiqueta).to_uppercase(), self.f_etq, SEC(), false);
-        self.texto(304, y - 2, valor, self.f_valor, TEXTO(), true);
+        self.texto(TX, y - 1, t(etiqueta), self.f_etq, SEC(), false);
+        self.texto(304, y - 3, valor, self.f_valor, TEXTO(), true);
     }
 
     unsafe fn bloque(&self, y: i32, etiqueta: &str, valor: &str, pct: f64) {
         self.titulo(y, etiqueta, valor);
-        self.barra(16, y + 22, 288, 6, pct);
+        self.barra(y + 22, pct, umbral(pct));
     }
 
     /// Bloque con la grafica del ultimo minuto o, sin ella, con su barra. `k`: que serie de la historia.
@@ -603,10 +686,10 @@ impl Pintor {
             self.rect(0, 0, ANCHO, self.forma.alto(), BG());
             // Cabecera
             let (cifras, sufijo) = partir_hora(v.hora);
-            self.texto(16, 14, cifras, self.f_hora, TEXTO(), false);
+            self.texto(16, 8, cifras, self.f_hora, TEXTO(), false);
             if !sufijo.is_empty() {
                 let x = 16 + self.ancho_de(cifras, self.f_hora) + 8;
-                self.texto(x, 36, sufijo, self.f_cuerpo, SEC(), false);
+                self.texto(x, 33, sufijo, self.f_cuerpo, SEC(), false);
             }
             self.texto(16, 64, v.fecha, self.f_cuerpo, SEC(), false);
             self.texto(304, 64, v.activo, self.f_cuerpo, SEC(), true);
@@ -619,10 +702,11 @@ impl Pintor {
                 if !self.forma.visible(i) {
                     continue;
                 }
+                self.icono(i, y + if i == 0 { 16 } else { 14 });
                 match i {
                     0 => {
-                        self.texto(16, y + 18, &format!("CPU {}", v.cpu_nombre).to_uppercase(), self.f_etq, SEC(), false);
-                        self.texto(304, y + 8, &cpu_txt, self.f_num, TEXTO(), true);
+                        self.texto(TX, y + 17, &format!("CPU  {}", v.cpu_nombre), self.f_etq, SEC(), false);
+                        self.texto(304, y + 5, &cpu_txt, self.f_num, TEXTO(), true);
                         // Todos los hilos: hasta 12, barras de 20 px; con mas, se estrechan para caber en los 288 px.
                         let n = m.hilos.len().clamp(1, 96) as i32;
                         let ancho = if n <= 12 { 20 } else { (288 / n - 2).max(2) };
@@ -641,6 +725,9 @@ impl Pintor {
                     2 => self.medidor(y + 16, &gpu_etq, &gpu_txt, m.gpu, historia, 2),
                     3 => {
                         for (k, (e, v, p)) in discos.iter().enumerate() {
+                            if k > 0 {
+                                self.icono(3, y + 14 + 38 * k as i32);
+                            }
                             self.bloque(y + 16 + 38 * k as i32, e, v, *p);
                         }
                     }
@@ -651,13 +738,12 @@ impl Pintor {
                     5 => {
                         if let Some((e, v, p)) = &bateria {
                             self.titulo(y + 16, e, v);
-                            self.rect(16, y + 38, 288, 6, PISTA());
                             // Al reves que lo demas: lo que preocupa es que quede poca.
-                            self.rect(16, y + 38, (288 * *p as i32 / 100).max(2), 6, if *p <= 10 { CRIT() } else if *p <= 20 { AVISO() } else { OK() });
+                            self.barra(y + 38, *p as f64, if *p <= 10 { CRIT() } else if *p <= 20 { AVISO() } else { OK() });
                         }
                     }
                     _ => {
-                        self.texto(16, y + 16, "PROCESOS POR CPU", self.f_etq, SEC(), false);
+                        self.texto(TX, y + 15, "Procesos por CPU", self.f_etq, SEC(), false);
                         for (k, (nombre, p)) in m.procesos.iter().take(5).enumerate() {
                             let yy = y + 38 + 18 * k as i32;
                             let corto: String = nombre.chars().take(24).collect();

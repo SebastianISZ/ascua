@@ -237,22 +237,24 @@ impl Mezclador {
             l.brillo(340.0, 0.0, 240.0, ACENTO_2(), 0.10);
             self.base = (l.copiar(0.0, 0.0, ANCHO, al), sirve);
         }
-        l.rrect(16.0, 12.0, 202.0, 34.0, 12.0, CARBON(), 0.08);
+        l.velo(16.0, 12.0, 202.0, 34.0, 12.0, CARBON(), (0.10, 0.06));
+        l.filo(16.0, 12.0, 202.0, 34.0, 12.0);
         for (v, icono, nombre) in [(SALIDA, I_VOLUMEN, "Sonido"), (MICRO, I_MICRO, "Micrófono")] {
             let ((x, ancho), sel) = (VISTAS[v as usize], micro == (v == MICRO));
             if sel {
-                l.rrect(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0, ACENTO(), 0.28);
+                l.realce(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0);
             } else if res == Some(Control::Vista(v)) {
                 l.rrect(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0, CARBON(), 0.08);
             }
             let x0 = x + (ancho - l.medir(nombre, F_SEMI13) - 22.0) / 2.0;
-            l.icono(icono, x0 - 2.0, 19.0, if sel { ACENTO_TXT() } else { SEC() });
-            l.texto(x0 + 22.0, 20.0, nombre, F_SEMI13, if sel { TEXTO() } else { SEC() }, false);
+            l.icono(icono, x0 - 2.0, 19.0, if sel { CARBON_FIJO } else { SEC() });
+            l.texto(x0 + 22.0, 20.0, nombre, F_SEMI13, if sel { CARBON_FIJO } else { SEC() }, false);
             if foco == Some(Control::Vista(v)) {
                 l.contorno(x, 12.0, ancho, 34.0, 12.0, CARBON(), 2.0);
             }
         }
         l.rrect(228.0, 12.0, 116.0, 34.0, 12.0, CARBON(), if res == Some(Control::Dispositivos) { 0.16 } else { 0.08 });
+        l.filo(228.0, 12.0, 116.0, 34.0, 12.0);
         l.icono(I_DISPOSITIVOS, 236.0, 19.0, SEC());
         l.texto(261.0, 21.0, "Dispositivos", F_REG12, TEXTO(), false);
         if foco == Some(Control::Dispositivos) {
@@ -273,6 +275,7 @@ impl Mezclador {
             let (x, w) = SILENCIO;
             let c = if mudo { MUDO() } else if en_uso { USO() } else { SEC() };
             l.rrect(x, y, w, h, r, if mudo || en_uso { c } else { CARBON() }, if mudo || en_uso { 0.20 } else { 0.08 });
+            l.filo(x, y, w, h, r);
             if res == Some(Control::Mudo(i)) {
                 l.rrect(x, y, w, h, r, CARBON(), 0.10);
             }
@@ -299,8 +302,9 @@ impl Mezclador {
             l.rrect(x, y, w, h, r, TARJ(), 0.62);
             let corte = x + w * *vol as f64;
             let vacia = l.copiar(corte, y, x + w - corte, h);
-            l.rrect(x, y, w, h, r, if *mudo { CARBON() } else { ACENTO() }, if *mudo { 0.08 } else { 0.30 });
+            l.velo(x, y, w, h, r, if *mudo { CARBON() } else { ACENTO() }, if *mudo { (0.10, 0.06) } else { (0.42, 0.24) });
             l.pegar(&vacia, corte, y, x + w - corte, h);
+            l.filo(x, y, w, h, r);
             if res == Some(Control::Nivel(i)) {
                 l.rrect(x, y, w, h, r, CARBON(), 0.05);
                 l.rrect((corte - 7.0).max(x + 3.0), y + 13.0, 3.0, 18.0, 1.5, if *mudo { TENUE() } else { ACENTO_TXT() }, 1.0);

@@ -104,20 +104,20 @@ impl Lienzo {
 
     /// Rectangulo redondeado relleno (unidades de diseno) con opacidad `a` de 0 a 1.
     pub fn rrect(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: f64) {
-        self.forma(x, y, ancho, alto, r, c, a, 0.0, (f64::MIN, f64::MAX));
+        self.forma(x, y, ancho, alto, r, c, (a, a), 0.0, (f64::MIN, f64::MAX));
     }
 
     /// Franja pegada al borde superior (o inferior, `abajo`) de una caja redondeada: solo redondea las esquinas de ese lado.
     pub fn tapa(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: f64, abajo: bool) {
-        self.forma(x, if abajo { y - r } else { y }, ancho, alto + r, r, c, a, 0.0, (y, y + alto));
+        self.forma(x, if abajo { y - r } else { y }, ancho, alto + r, r, c, (a, a), 0.0, (y, y + alto));
     }
 
     /// Contorno de 1 px de diseno.
     pub fn borde(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: f64) {
-        self.forma(x, y, ancho, alto, r, c, a, 1.0, (f64::MIN, f64::MAX));
+        self.forma(x, y, ancho, alto, r, c, (a, a), 1.0, (f64::MIN, f64::MAX));
     }
 
-    fn forma(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: f64, grosor: f64, filas: (f64, f64)) {
+    fn forma(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: (f64, f64), grosor: f64, filas: (f64, f64)) {
         let s = self.s;
         let (cx, cy, hw, hh, rr) = ((x + ancho / 2.0) * s, (y + alto / 2.0) * s, ancho * s / 2.0, alto * s / 2.0, r * s);
         let g = grosor * s;
@@ -130,6 +130,7 @@ impl Lienzo {
         let (cr, cg, cb) = (((c >> 16) & 255) as f64, ((c >> 8) & 255) as f64, (c & 255) as f64);
         let px = self.px();
         for yy in y0..y1 {
+            let a = a.0 + (a.1 - a.0) * ((yy as f64 + 0.5 - (cy - hh)) / (2.0 * hh).max(1.0)).clamp(0.0, 1.0);
             for xx in x0..x1 {
                 let d = sdf(xx as f64 + 0.5, yy as f64 + 0.5, cx, cy, hw, hh, rr);
                 let mut cob = (0.5 - d).clamp(0.0, 1.0);
@@ -152,7 +153,57 @@ impl Lienzo {
 
     /// Contorno de grosor `g` (unidades de diseno) hacia adentro.
     pub fn contorno(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, g: f64) {
-        self.forma(x, y, ancho, alto, r, c, 1.0, g, (f64::MIN, f64::MAX));
+        self.forma(x, y, ancho, alto, r, c, (1.0, 1.0), g, (f64::MIN, f64::MAX));
+    }
+
+    // ---- acabado comun: luz de arriba, filo y sombra ----
+
+    /// Relleno cuya opacidad va de `a.0` arriba a `a.1` abajo.
+    pub fn velo(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: (f64, f64)) {
+        self.forma(x, y, ancho, alto, r, c, a, 0.0, (f64::MIN, f64::MAX));
+    }
+
+    /// Filo de luz: borde de 1 px que se apaga hacia abajo.
+    pub fn filo(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64) {
+        self.forma(x, y, ancho, alto, r, 0xFF_FFFF, if crate::tema::oscuro() { (0.15, 0.03) } else { (0.95, 0.30) }, 1.0, (f64::MIN, f64::MAX));
+    }
+
+    /// Sombra suave alrededor y algo por debajo; no ensucia el interior, que puede ser translucido.
+    pub fn sombra(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c: Color, a: f64) {
+        for i in 1..=4 {
+            let d = i as f64;
+            self.forma(x - d, y - d + 1.0, ancho + 2.0 * d, alto + 2.0 * d, r + d, c, (a * 0.35 / d, a / d), 1.0, (f64::MIN, f64::MAX));
+        }
+    }
+
+    /// Superficie que se levanta (botones, lo encendido): degradado del acento, filo y sombra de su color.
+    pub fn realce(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64) {
+        use crate::tema::{ACENTO, ACENTO_2};
+        self.sombra(x, y, ancho, alto, r, ACENTO(), 0.16);
+        self.rrect_deg(x, y, ancho, alto, r, mezcla(ACENTO(), 0xFF_FFFF, 0.10), mezcla(ACENTO(), ACENTO_2(), 0.45), 1.0);
+        self.forma(x, y, ancho, alto, r, 0xFF_FFFF, (0.40, 0.04), 1.0, (f64::MIN, f64::MAX));
+    }
+
+    /// Caja del icono: con el color de Ascua si esta encendido o elegido.
+    pub fn sello(&mut self, x: f64, y: f64, lado: f64, r: f64, c: Option<Color>) {
+        let (c, a) = c.map_or((crate::tema::CARBON(), (0.11, 0.05)), |c| (c, (0.34, 0.14)));
+        self.velo(x, y, lado, lado, r, c, a);
+        self.forma(x, y, lado, lado, r, if crate::tema::oscuro() { 0xFF_FFFF } else { c }, (0.20, 0.05), 1.0, (f64::MIN, f64::MAX));
+    }
+
+    /// Interruptor de 40 x 22.
+    pub fn palanca(&mut self, x: f64, y: f64, on: bool) {
+        use crate::tema::{BLANCO, CARBON_FIJO, TRAZO};
+        if on {
+            self.realce(x, y, 40.0, 22.0, 11.0);
+        } else {
+            self.rrect(x, y, 40.0, 22.0, 11.0, TRAZO(), 1.0);
+            self.velo(x, y, 40.0, 22.0, 11.0, CARBON_FIJO, (0.24, 0.0));
+        }
+        let cx = x + if on { 29.0 } else { 11.0 };
+        self.sombra(cx - 8.0, y + 3.0, 16.0, 16.0, 8.0, CARBON_FIJO, 0.22);
+        self.circulo(cx, y + 11.0, 8.0, if on { CARBON_FIJO } else { BLANCO });
+        self.velo(cx - 8.0, y + 3.0, 16.0, 16.0, 8.0, if on { BLANCO } else { CARBON_FIJO }, if on { (0.20, 0.0) } else { (0.0, 0.12) });
     }
 
     pub fn circulo(&mut self, cx: f64, cy: f64, r: f64, c: Color) {
@@ -357,12 +408,48 @@ impl Lienzo {
         self.icono_de(k, x, y, 20.0, c);
     }
 
-    /// El mismo icono en una caja de `tam` x `tam`.
+    /// El mismo icono en una caja de `tam` x `tam`. Va con volumen: luz de arriba abajo, un filo claro en el borde superior y
+    /// la sombra de cada capa sobre la de detras, que la separa sin perder nitidez en tamanos pequenos.
     pub fn icono_de(&mut self, k: u8, x: f64, y: f64, tam: f64, c: Color) {
+        let Some(capas) = formas_iconos().get(k as usize) else { return };
         let (s, e) = (self.s, tam / 20.0);
-        for (opacidad, contornos) in formas_iconos().get(k as usize).into_iter().flatten() {
-            let pol: Vec<Vec<(f64, f64)>> = contornos.iter().map(|p| p.iter().map(|(px, py)| ((x + px * e) * s, (y + py * e) * s)).collect()).collect();
-            self.rellenar_par_impar(&pol, c, 8, *opacidad);
+        let (ox, oy) = ((x * s).floor() - 1.0, (y * s).floor() - 1.0);
+        let n = (tam * s).ceil() as usize + 3;
+        let claro = crate::tema::luz(c) > 0.35;
+        let (alto, bajo) = if claro { (mezcla(c, 0xFF_FFFF, 0.34), mezcla(c, 0, 0.12)) } else { (mezcla(c, 0xFF_FFFF, 0.14), c) };
+        let baja = ((e * s * 0.7).round() as usize).max(1) * n;
+        let mut detras = vec![0f32; n * n];
+        let mut i = 0;
+        while i < capas.len() {
+            // Las capas seguidas de la misma fuerza son una sola pieza: donde se pisan no hay ni doble color ni sombra.
+            let (marca, mut cob) = (capas[i].0, vec![0f32; n * n]);
+            let (fuerza, alto, bajo) = if marca == BRASA { (1.0, mezcla(brasa(c), 0xFF_FFFF, 0.30), brasa(c)) } else { (marca, alto, bajo) };
+            while i < capas.len() && capas[i].0 == marca {
+                let pol: Vec<Vec<(f64, f64)>> = capas[i].1.iter().map(|p| p.iter().map(|(px, py)| ((x + px * e) * s - ox, (y + py * e) * s - oy)).collect()).collect();
+                barrer(&pol, n, n, 8, |fila, acc| acc.iter().enumerate().for_each(|(j, a)| cob[fila * n + j] = cob[fila * n + j].max(a.min(1.0))));
+                i += 1;
+            }
+            for j in 0..n * n {
+                let (px, py) = (ox as i64 + (j % n) as i64, oy as i64 + (j / n) as i64);
+                if px < 0 || py < 0 || px >= self.ancho as i64 || py >= self.alto as i64 {
+                    continue;
+                }
+                let t = ((j / n) as f64 / n as f64).clamp(0.0, 1.0);
+                let (de, enc) = (cob[j] as f64, if j >= n { cob[j - n] as f64 } else { 0.0 });
+                let som = if j >= baja { cob[j - baja] as f64 } else { 0.0 } * (1.0 - de) * detras[j] as f64;
+                let donde = py as usize * self.ancho as usize + px as usize;
+                let p = &mut self.px()[donde];
+                if som > 0.0 {
+                    *p = mezcla(*p, crate::tema::CARBON_FIJO, som * if claro { 0.42 } else { 0.24 });
+                }
+                if de > 0.0 {
+                    let cuerpo = if c == crate::tema::CARBON_FIJO { fuerza * 0.66 } else { fuerza }; // sobre un relleno, que mande el detalle
+                    let a = if fuerza < 0.5 { cuerpo * (1.22 - 0.44 * t) } else { fuerza };
+                    *p = mezcla(*p, mezcla(alto, bajo, t), de * a);
+                    *p = mezcla(*p, 0xFF_FFFF, (de - enc).max(0.0) * fuerza * if claro { 0.38 } else { 0.16 });
+                }
+                detras[j] = detras[j].max(cob[j]);
+            }
         }
     }
 
@@ -376,55 +463,13 @@ impl Lienzo {
     /// Rellena polígonos (coordenadas en píxeles) con la regla par-impar y mezcla con el color `c`.
     fn rellenar_par_impar(&mut self, pol: &[Vec<(f64, f64)>], c: Color, muestras: usize, opacidad: f64) {
         let (w, h) = (self.ancho as usize, self.alto as usize);
-        let (mut ymin, mut ymax) = (f64::MAX, f64::MIN);
-        for p in pol {
-            for (_, py) in p {
-                ymin = ymin.min(*py);
-                ymax = ymax.max(*py);
-            }
-        }
-        let (cr, cg, cb) = (((c >> 16) & 255) as f64, ((c >> 8) & 255) as f64, (c & 255) as f64);
         let px = self.px();
-        let mut acc = vec![0f32; w];
-        let mut xs: Vec<f64> = Vec::new();
-        for yy in (ymin.floor().max(0.0) as usize)..((ymax.ceil() as usize + 1).min(h)) {
-            acc.iter_mut().for_each(|a| *a = 0.0);
-            for sub in 0..muestras {
-                let sy = yy as f64 + (sub as f64 + 0.5) / muestras as f64;
-                xs.clear();
-                for p in pol {
-                    let n = p.len();
-                    for i in 0..n {
-                        let (ax, ay) = p[i];
-                        let (bx, by) = p[(i + 1) % n];
-                        if (ay <= sy) != (by <= sy) {
-                            xs.push(ax + (sy - ay) / (by - ay) * (bx - ax));
-                        }
-                    }
-                }
-                xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                for par in xs.chunks_exact(2) {
-                    let (xa, xb) = (par[0].max(0.0), par[1].min(w as f64));
-                    if xb <= xa {
-                        continue;
-                    }
-                    let (ia, ib) = (xa.floor() as usize, (xb.ceil() as usize).min(w));
-                    for i in ia..ib {
-                        let cob = (xb.min(i as f64 + 1.0) - xa.max(i as f64)).max(0.0);
-                        acc[i] += (cob / muestras as f64) as f32;
-                    }
-                }
+        barrer(pol, w, h, muestras, |fila, acc| {
+            for (i, a) in acc.iter().enumerate().filter(|e| *e.1 > 0.002) {
+                let p = &mut px[fila * w + i];
+                *p = mezcla(*p, c, (*a as f64).min(1.0) * opacidad);
             }
-            for (i, a) in acc.iter().enumerate() {
-                if *a <= 0.002 {
-                    continue;
-                }
-                let a = (*a as f64).min(1.0) * opacidad;
-                let p = &mut px[yy * w + i];
-                let (pr, pg, pb) = (((*p >> 16) & 255) as f64, ((*p >> 8) & 255) as f64, (*p & 255) as f64);
-                *p = (((pr + (cr - pr) * a).round() as u32) << 16) | (((pg + (cg - pg) * a).round() as u32) << 8) | ((pb + (cb - pb) * a).round() as u32);
-            }
-        }
+        });
     }
     /// Copia de un rectangulo del lienzo (unidades de diseno).
     pub fn copiar(&mut self, x: f64, y: f64, w: f64, h: f64) -> Vec<u32> {
@@ -584,6 +629,46 @@ impl Lienzo {
     }
 }
 
+/// `a` acercado a `b` tanto como diga `t` (de 0 a 1).
+pub fn mezcla(a: Color, b: Color, t: f64) -> Color {
+    [16, 8, 0].iter().fold(0, |s, d| {
+        let (p, q) = (((a >> d) & 255) as f64, ((b >> d) & 255) as f64);
+        s | (((p + (q - p) * t).round() as u32) << d)
+    })
+}
+
+/// Recorre unos poligonos (regla par-impar) y da, fila a fila, cuanto cubren de cada pixel.
+fn barrer(pol: &[Vec<(f64, f64)>], w: usize, h: usize, muestras: usize, mut fila: impl FnMut(usize, &[f32])) {
+    let (ymin, ymax) = pol.iter().flatten().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let (mut acc, mut xs) = (vec![0f32; w], Vec::<f64>::new());
+    for yy in (ymin.floor().max(0.0) as usize)..((ymax.ceil().max(0.0) as usize + 1).min(h)) {
+        acc.iter_mut().for_each(|a| *a = 0.0);
+        for sub in 0..muestras {
+            let sy = yy as f64 + (sub as f64 + 0.5) / muestras as f64;
+            xs.clear();
+            for p in pol {
+                for (i, &(ax, ay)) in p.iter().enumerate() {
+                    let (bx, by) = p[(i + 1) % p.len()];
+                    if (ay <= sy) != (by <= sy) {
+                        xs.push(ax + (sy - ay) / (by - ay) * (bx - ax));
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            for par in xs.chunks_exact(2) {
+                let (xa, xb) = (par[0].max(0.0), par[1].min(w as f64));
+                if xb <= xa {
+                    continue;
+                }
+                for i in xa.floor() as usize..(xb.ceil() as usize).min(w) {
+                    acc[i] += ((xb.min(i as f64 + 1.0) - xa.max(i as f64)).max(0.0) / muestras as f64) as f32;
+                }
+            }
+        }
+        fila(yy, &acc);
+    }
+}
+
 impl Drop for Lienzo {
     fn drop(&mut self) {
         unsafe {
@@ -665,6 +750,22 @@ fn formas_marca() -> &'static Formas {
     })
 }
 
+/// Marca de la capa «brasa»: el detalle encendido que lleva cada icono, con su propio color.
+const BRASA: f64 = 2.0;
+
+/// Color de esa brasa segun el del icono: ambar sobre el acento o la tinta, crema sobre un relleno, y el mismo color cuando
+/// este ya significa algo (en uso, en silencio) o el icono esta apagado.
+fn brasa(c: Color) -> Color {
+    use crate::tema::*;
+    if c == CARBON_FIJO && c != TEXTO() {
+        rgb(255, 250, 240)
+    } else if c == ACENTO_TXT() || c == SEC() || c == TEXTO() {
+        if oscuro() { rgb(255, 190, 84) } else { rgb(214, 104, 10) }
+    } else {
+        c
+    }
+}
+
 /// Iconos de Ascua (`recursos/iconos.svg`): capas (opacidad, contornos) en una caja de 20 x 20.
 /// El orden del archivo es el numero de icono que usa la interfaz.
 fn formas_iconos() -> &'static Vec<Vec<(f64, Vec<Vec<(f64, f64)>>)>> {
@@ -675,7 +776,7 @@ fn formas_iconos() -> &'static Vec<Vec<(f64, Vec<Vec<(f64, f64)>>)>> {
             if l.starts_with("<g ") {
                 out.push(Vec::new());
             } else if let (true, Some(icono)) = (l.starts_with("<path"), out.last_mut()) {
-                let opacidad = atributo(l, "fill-opacity=\"").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+                let opacidad = if l.contains("\"brasa\"") { BRASA } else { atributo(l, "fill-opacity=\"").and_then(|s| s.parse().ok()).unwrap_or(1.0) };
                 icono.push((opacidad, camino(atributo(l, " d=\"").unwrap_or(""))));
             }
         }
@@ -690,13 +791,40 @@ mod pruebas {
     #[test]
     fn los_iconos_cargan_dentro_de_su_caja() {
         let ic = formas_iconos();
-        assert_eq!(ic.len(), 52);
+        assert_eq!(ic.len(), 53);
         for capas in ic {
             assert!(!capas.is_empty());
             for (opacidad, contornos) in capas {
-                assert!(*opacidad > 0.0 && *opacidad <= 1.0 && !contornos.is_empty());
+                assert!((*opacidad > 0.0 && *opacidad <= 1.0 || *opacidad == BRASA) && !contornos.is_empty());
                 assert!(contornos.iter().all(|c| c.len() > 2 && c.iter().all(|p| (0.0..=20.0).contains(&p.0) && (0.0..=20.0).contains(&p.1))));
             }
+        }
+    }
+
+    /// Hoja con todos los iconos: `ASCUA_SALIDA=<carpeta> cargo test --release -- --ignored exporta_iconos`
+    #[test]
+    #[ignore = "genera imagenes para revisar"]
+    fn exporta_iconos() {
+        use crate::tema::*;
+        let ruta = std::env::var("ASCUA_SALIDA").expect("ASCUA_SALIDA");
+        for (tema, nombre) in [(crate::config::TEMA_OSCURO, "oscuro"), (crate::config::TEMA_CLARO, "claro")] {
+            elegir(tema);
+            refrescar();
+            let mut l = Lienzo::nuevo(1300, 660, 1.0).unwrap();
+            l.limpiar(FONDO());
+            for i in 0..formas_iconos().len() {
+                let (x, y, k) = (10.0 + (i % 10) as f64 * 129.0, 10.0 + (i / 10) as f64 * 108.0, i as u8);
+                l.icono_de(k, x, y, 64.0, ACENTO_TXT());
+                l.sello(x + 74.0, y, 36.0, 10.0, Some(ACENTO()));
+                l.icono_de(k, x + 81.0, y + 7.0, 22.0, ACENTO_TXT());
+                l.icono(k, x + 70.0, y + 44.0, SEC());
+                l.realce(x + 95.0, y + 41.0, 26.0, 26.0, 8.0);
+                l.icono_de(k, x + 99.5, y + 45.5, 17.0, CARBON_FIJO);
+                l.texto(x, y + 72.0, &i.to_string(), F_REG11, SEC(), false);
+            }
+            let mut b: Vec<u8> = [l.ancho as u32, l.alto as u32].iter().flat_map(|v| v.to_le_bytes()).collect();
+            l.copiar(0.0, 0.0, 1300.0, 660.0).iter().for_each(|p| b.extend((p | 0xFF00_0000).to_le_bytes()));
+            std::fs::write(format!("{ruta}/iconos-{nombre}.bin"), b).unwrap();
         }
     }
 

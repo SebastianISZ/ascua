@@ -86,35 +86,18 @@ fn linea(l: &mut Lienzo, puntos: &[(f64, f64)], g: f64, c: Color) {
     puntos.iter().for_each(|(x, y)| l.circulo(*x, *y, g / 2.0, c));
 }
 
-#[derive(Clone, Copy)]
-enum Dibujo {
-    Carpeta,
-    Pantalla,
-    Ajustes,
-    Bien,
-    Mal,
-}
+/// Iconos de la familia comun que usa el asistente.
+const CARPETA: u8 = 52;
+const PANTALLA: u8 = 0;
+const AJUSTES: u8 = 4;
 
-/// Icono de linea en una caja de 20 x 20.
-fn icono(l: &mut Lienzo, d: Dibujo, x: f64, y: f64, c: Color) {
-    let mut t = |p: &[(f64, f64)]| linea(l, &p.iter().map(|(a, b)| (x + a, y + b)).collect::<Vec<_>>(), 1.6, c);
-    match d {
-        Dibujo::Carpeta => t(&[(2.8, 5.0), (3.8, 4.0), (8.0, 4.0), (10.0, 6.2), (16.2, 6.2), (17.2, 7.2), (17.2, 15.2), (16.2, 16.2), (3.8, 16.2), (2.8, 15.2), (2.8, 5.0)]),
-        Dibujo::Pantalla => {
-            t(&[(3.0, 4.5), (17.0, 4.5), (17.0, 13.5), (3.0, 13.5), (3.0, 4.5)]);
-            t(&[(10.0, 13.5), (10.0, 17.0)]);
-            t(&[(7.0, 17.0), (13.0, 17.0)]);
-        }
-        Dibujo::Ajustes => {
-            for p in [[(3.0, 6.5), (8.0, 6.5)], [(12.0, 6.5), (17.0, 6.5)], [(3.0, 13.5), (6.0, 13.5)], [(10.0, 13.5), (17.0, 13.5)], [(12.0, 4.5), (12.0, 8.5)], [(6.0, 11.5), (6.0, 15.5)]] {
-                t(&p);
-            }
-        }
-        Dibujo::Bien => t(&[(4.6, 10.4), (8.3, 14.1), (15.4, 6.2)]),
-        Dibujo::Mal => {
-            t(&[(10.0, 4.6), (10.0, 11.0)]);
-            t(&[(10.0, 15.0), (10.0, 15.1)]);
-        }
+/// Marca de «hecho» (o de «algo fallo») en una caja de 20 x 20.
+fn marca(l: &mut Lienzo, bien: bool, x: f64, y: f64, g: f64, c: Color) {
+    if bien {
+        linea(l, &[(x + 4.6, y + 10.4), (x + 8.3, y + 14.1), (x + 15.4, y + 6.2)], g, c);
+    } else {
+        linea(l, &[(x + 10.0, y + 4.0), (x + 10.0, y + 11.0)], g, c);
+        l.circulo(x + 10.0, y + 15.4, g * 0.6, c);
     }
 }
 
@@ -135,11 +118,12 @@ impl Pincel<'_> {
         let encima = vale && self.sobre == Some(a);
         let l = &mut *self.l;
         if primario && vale {
-            l.rrect(x, y, w, h, 14.0, ACENTO(), 1.0);
+            l.realce(x, y, w, h, 14.0);
         } else if primario {
             l.rrect(x, y, w, h, 14.0, PISTA(), 1.0);
         } else {
-            l.rrect(x, y, w, h, 14.0, CARBON(), 0.08);
+            l.velo(x, y, w, h, 14.0, CARBON(), (0.12, 0.07));
+            l.filo(x, y, w, h, 14.0);
         }
         if encima {
             l.rrect(x, y, w, h, 14.0, if primario { rgb(255, 255, 255) } else { CARBON() }, if primario { 0.18 } else { 0.06 });
@@ -151,15 +135,16 @@ impl Pincel<'_> {
         }
     }
 
-    fn tarjeta(&mut self, y: f64, h: f64, d: Dibujo, viva: bool) {
+    fn tarjeta(&mut self, y: f64, h: f64, d: u8, viva: bool) {
         let l = &mut *self.l;
         l.rrect(X, y, W, h, 14.0, TARJ(), l.capa());
+        l.filo(X, y, W, h, 14.0);
         let c = y + h / 2.0;
-        l.rrect(X + 12.0, c - 18.0, 36.0, 36.0, 10.0, if viva { ACENTO() } else { PISTA() }, if viva { 0.16 } else { 1.0 });
-        icono(l, d, X + 20.0, c - 10.0, if viva { ACENTO_TXT() } else { SEC() });
+        l.sello(X + 12.0, c - 18.0, 36.0, 10.0, viva.then(ACENTO));
+        l.icono_de(d, X + 19.0, c - 11.0, 22.0, if viva { ACENTO_TXT() } else { SEC() });
     }
 
-    fn opcion(&mut self, y: f64, d: Dibujo, nombre: &str, desc: &str, si: bool, a: Accion) {
+    fn opcion(&mut self, y: f64, d: u8, nombre: &str, desc: &str, si: bool, a: Accion) {
         self.tarjeta(y, 60.0, d, si);
         let l = &mut *self.l;
         if self.sobre == Some(a) {
@@ -169,8 +154,7 @@ impl Pincel<'_> {
         l.texto(X + 60.0, y + 31.0, desc, F_REG12, SEC(), false);
         #[cfg(test)]
         crate::idioma::CAJAS.with(|c| c.borrow_mut().push((X + W - 58.0, y + 19.0, X + W - 12.0, y + 41.0, "interruptor".into())));
-        l.rrect(X + W - 52.0, y + 19.0, 40.0, 22.0, 11.0, if si { ACENTO() } else { TRAZO() }, 1.0);
-        l.circulo(X + W - 52.0 + if si { 29.0 } else { 11.0 }, y + 30.0, 8.0, if si { CARBON_FIJO } else { BLANCO });
+        l.palanca(X + W - 52.0, y + 19.0, si);
         self.anillo(a, X, y, W, 60.0, 14.0);
         self.z.push(Zona { x: X, y, w: W, h: 60.0, a });
     }
@@ -180,9 +164,13 @@ impl Pincel<'_> {
         self.l.texto(X, 84.0, sub, F_REG14, SEC(), false);
     }
 
-    fn redondel(&mut self, d: Dibujo, viva: bool) {
-        self.l.rrect(X, 136.0, 56.0, 56.0, 28.0, if viva { ACENTO() } else { PISTA() }, if viva { 0.16 } else { 1.0 });
-        icono(self.l, d, X + 18.0, 154.0, if viva { ACENTO_TXT() } else { TEXTO() });
+    fn redondel(&mut self, bien: bool) {
+        if bien {
+            self.l.realce(X, 136.0, 56.0, 56.0, 28.0);
+        } else {
+            self.l.sello(X, 136.0, 56.0, 28.0, Some(ACENTO()));
+        }
+        marca(self.l, bien, X + 18.0, 154.0, 2.6, if bien { OSCURO } else { ACENTO_TXT() });
     }
 }
 
@@ -226,7 +214,7 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
                 Some(p0) => p.cabecera("Actualizar Ascua", &if *p0 == v.version { t("Ya tienes esta versión: se repara y conserva tus ajustes.").to_string() } else { t("Tienes la {v}. Tus ajustes se conservan.").replace("{v}", p0) }),
                 None => p.cabecera("Instalar Ascua", "Personaliza tu Windows y mira cómo va tu equipo."),
             }
-            p.tarjeta(124.0, 68.0, Dibujo::Carpeta, true);
+            p.tarjeta(124.0, 68.0, CARPETA, true);
             let ancho = if v.previa.is_some() { W - 76.0 } else { W - 164.0 };
             p.l.texto(X + 60.0, 131.0, if v.previa.is_some() { "Está instalada en" } else { "Se instala en" }, F_REG12, SEC(), false);
             p.l.texto_corto(X + 60.0, 147.0, &v.carpeta, F_SEMI14, TEXTO(), ancho);
@@ -234,11 +222,11 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
             if v.previa.is_none() {
                 p.boton((604.0, 142.0, 80.0, 32.0), "Cambiar", false, true, Accion::Cambiar);
             }
-            p.opcion(204.0, Dibujo::Pantalla, "Acceso directo en el escritorio", "También queda en el menú Inicio", v.escritorio, Accion::Escritorio);
+            p.opcion(204.0, PANTALLA, "Acceso directo en el escritorio", "También queda en el menú Inicio", v.escritorio, Accion::Escritorio);
             let y = 288.0;
             if v.acepto {
-                p.l.rrect(X, y, 20.0, 20.0, 6.0, ACENTO(), 1.0);
-                icono(p.l, Dibujo::Bien, X, y, OSCURO);
+                p.l.realce(X, y, 20.0, 20.0, 6.0);
+                marca(p.l, true, X, y, 2.0, OSCURO);
             } else {
                 p.l.contorno(X, y, 20.0, 20.0, 6.0, SEC(), 1.5);
             }
@@ -270,6 +258,7 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
                 p.z.push(Zona { x, y: 86.0, w, h: 32.0, a });
             }
             p.l.rrect(X, 130.0, W, 256.0, 14.0, TARJ(), p.l.capa());
+            p.l.filo(X, 130.0, W, 256.0, 14.0);
             for (i, r) in licencia.iter().skip(v.desde).take(RENGLONES).enumerate() {
                 p.l.texto(X + 16.0, 141.0 + i as f64 * RENGLON, r, F_REG12, TEXTO(), false);
             }
@@ -283,13 +272,13 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
         Pantalla::Trabajando => {
             p.cabecera(if v.quitar { "Quitando Ascua" } else if v.previa.is_some() { "Actualizando" } else { "Instalando" }, "Tarda unos segundos. No apagues el equipo.");
             p.l.rrect(X, 212.0, W, 8.0, 4.0, PISTA(), 1.0);
-            p.l.rrect(X, 212.0, (W * v.avance.min(100) as f64 / 100.0).max(8.0), 8.0, 4.0, ACENTO(), 1.0);
+            p.l.realce(X, 212.0, (W * v.avance.min(100) as f64 / 100.0).max(8.0), 8.0, 4.0);
             p.l.texto(X, 230.0, &v.aviso, F_REG14, TEXTO(), false);
             p.l.texto(X + W, 230.0, &cifra(format!("{} %", v.avance.min(100))), F_SEMI14, TEXTO(), true);
         }
         Pantalla::Lista => {
             p.cabecera("Ascua está lista", "La encuentras en el menú Inicio y junto al reloj.");
-            p.redondel(Dibujo::Bien, true);
+            p.redondel(true);
             p.l.texto(X + 72.0, 141.0, "Instalada en", F_REG12, SEC(), false);
             p.l.texto_corto(X + 72.0, 159.0, &v.carpeta, F_SEMI14, TEXTO(), W - 72.0);
             p.l.texto(X, 214.0, "Para quitarla: Configuración, Aplicaciones, Ascua.", F_REG12, SEC(), false);
@@ -298,7 +287,7 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
         }
         Pantalla::Quitar => {
             p.cabecera("Quitar Ascua", "La barra de tareas vuelve a su aspecto de Windows.");
-            p.opcion(136.0, Dibujo::Ajustes, "Borrar también mis ajustes", "Si vuelves a instalarla, empezarás de cero", v.ajustes, Accion::Ajustes);
+            p.opcion(136.0, AJUSTES, "Borrar también mis ajustes", "Si vuelves a instalarla, empezarás de cero", v.ajustes, Accion::Ajustes);
             if !v.aviso.is_empty() {
                 p.l.texto_corto(X, 411.0, &v.aviso, F_REG12, ACENTO_TXT(), 184.0);
             }
@@ -307,13 +296,13 @@ pub fn dibujar(l: &mut Lienzo, v: &Vista, licencia: &[String], sobre: Option<Acc
         }
         Pantalla::Quitada => {
             p.cabecera("Ascua ya no está", "Gracias por probarla.");
-            p.redondel(Dibujo::Bien, true);
+            p.redondel(true);
             p.l.texto(X + 72.0, 153.0, if v.ajustes { "Se borraron también tus ajustes." } else { "Tus ajustes se conservan por si vuelves." }, F_REG14, TEXTO(), false);
             p.boton(der, "Cerrar", true, true, Accion::Cancelar);
         }
         Pantalla::Error => {
             p.cabecera(if v.quitar { "No se pudo quitar" } else { "No se pudo instalar" }, if v.quitar { "Puedes intentarlo otra vez." } else { "Tu equipo quedó como estaba." });
-            p.redondel(Dibujo::Mal, false);
+            p.redondel(false);
             p.l.texto_corto(X + 72.0, 153.0, &v.aviso, F_SEMI14, TEXTO(), W - 72.0);
             p.boton((440.0, 400.0, 104.0, 40.0), "Cerrar", false, true, Accion::Cancelar);
             p.boton((556.0, 400.0, 140.0, 40.0), "Reintentar", true, true, Accion::Volver);

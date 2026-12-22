@@ -259,7 +259,12 @@ impl Pluma<'_> {
     fn boton(&mut self, c: (f64, f64, f64, f64), texto: &str, lleno: bool, b: Boton) {
         let (x, y, w, h) = c;
         let encima = self.res == Some(b);
-        self.l.rrect(x, y, w, h, 10.0, if lleno { ACENTO() } else { PISTA() }, 1.0);
+        if lleno {
+            self.l.realce(x, y, w, h, 10.0);
+        } else {
+            self.l.rrect(x, y, w, h, 10.0, PISTA(), 1.0);
+            self.l.filo(x, y, w, h, 10.0);
+        }
         if encima {
             self.l.rrect(x, y, w, h, 10.0, if lleno { 0xFF_FFFF } else { CARBON() }, if lleno { 0.18 } else { 0.10 });
         }
@@ -280,17 +285,19 @@ impl Pluma<'_> {
 
     fn ficha(&mut self, x: f64, y: f64, w: f64, h: f64, r: f64) {
         self.l.rrect(x, y, w, h, r, TARJ(), 1.0);
+        self.l.filo(x, y, w, h, r);
     }
 
     fn barra(&mut self, x: f64, y: f64, w: f64, h: f64, k: f64, c: Color) {
         self.l.rrect(x, y, w, h, h / 2.0, PISTA(), 1.0);
         if k > 0.0 {
-            self.l.rrect(x, y, (w * k.min(1.0)).max(h), h, h / 2.0, c, 1.0);
+            let w = (w * k.min(1.0)).max(h);
+            self.l.rrect_deg(x, y, w, h, h / 2.0, mezcla(c, BLANCO, 0.22), c, 1.0);
         }
     }
 
     fn sello(&mut self, k: u8, x: f64, y: f64, lado: f64, r: f64, c: Color) {
-        self.l.rrect(x, y, lado, lado, r, c, 0.20);
+        self.l.sello(x, y, lado, r, Some(c));
         let i = lado * 0.55;
         self.l.icono_de(k, x + (lado - i) / 2.0, y + (lado - i) / 2.0, i, c);
     }
@@ -895,12 +902,12 @@ impl Isla {
         for (i, (nombre, icono)) in PAGINAS.iter().enumerate() {
             let (b, x, sel) = (Boton::Pagina(i as u8), 20.0 + 33.2 * i as f64, self.pagina == i as u8);
             if sel {
-                p.l.rrect(x + 1.0, 210.0, 31.2, 28.0, 14.0, ACENTO(), 0.24);
+                p.l.realce(x + 1.0, 210.0, 31.2, 28.0, 14.0);
             } else if p.res == Some(b) {
                 p.l.rrect(x + 1.0, 210.0, 31.2, 28.0, 14.0, CARBON(), 0.10);
             }
             let icono = if i as u8 == P_CLIMA { self.tiempo.map_or(*icono, |t| clima::que(t.codigo, t.dia).1) } else { *icono };
-            p.l.icono_de(icono, x + 8.1, 215.5, 17.0, if sel { ACENTO_TXT() } else { SEC() });
+            p.l.icono_de(icono, x + 8.1, 215.5, 17.0, if sel { CARBON_FIJO } else { SEC() });
             p.zona((x + 1.0, 210.0, 31.2, 28.0), 14.0, b);
             if p.res == Some(b) || p.foco == Some(b) {
                 rotulo = Some((*nombre, x + 16.6));
@@ -950,7 +957,10 @@ impl Isla {
         let uso = self.uso.clone().unwrap_or_default();
         let c = color_de(if uso.mudo { 2 } else if uso.apps.is_empty() { 0 } else { 1 });
         let b = Boton::Pagina(P_MICRO);
-        p.l.rrect(28.0, 87.0, 36.0, 36.0, 12.0, c, if p.res == Some(b) { 0.32 } else { 0.18 });
+        p.l.sello(28.0, 87.0, 36.0, 12.0, Some(c));
+        if p.res == Some(b) {
+            p.l.rrect(28.0, 87.0, 36.0, 36.0, 12.0, c, 0.14);
+        }
         p.l.icono(if uso.mudo { I_MICRO_MUDO } else { I_MICRO }, 36.0, 95.0, c);
         p.z.push(Zona { x: 28.0, y: 87.0, w: 36.0, h: 36.0, b });
         p.l.texto(76.0, 86.0, "Micrófono", F_SEMI13, TEXTO(), false);
@@ -1001,7 +1011,7 @@ impl Isla {
             p.icono(I_ANTERIOR, (264.0, 151.0, 32.0, 32.0), TEXTO(), Boton::Anterior);
         }
         if m.alternar {
-            p.l.circulo(320.0, 167.0, 18.0, ACENTO());
+            p.l.realce(302.0, 149.0, 36.0, 36.0, 18.0);
             if p.res == Some(Boton::Pausa) {
                 p.l.rrect(302.0, 149.0, 36.0, 36.0, 18.0, 0xFF_FFFF, 0.18);
             }

@@ -262,7 +262,7 @@ const TEXTOS: &[(&str, &str, &str)] = &[
     ("activo {d} d {h} h", "up {d} d {h} h", "ativo {d} d {h} h"),
     ("Descarga", "Download", "Download"),
     ("Subida", "Upload", "Upload"),
-    ("PROCESOS POR CPU", "PROCESSES BY CPU", "PROCESSOS POR CPU"),
+    ("Procesos por CPU", "Processes by CPU", "Processos por CPU"),
     ("vida", "life", "vida"),
     ("núcleos", "cores", "núcleos"),
     ("Procesador", "Processor", "Processador"),

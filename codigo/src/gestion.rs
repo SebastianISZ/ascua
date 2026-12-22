@@ -202,19 +202,20 @@ fn anillo(l: &mut Lienzo, activo: bool, x: f64, y: f64, w: f64, h: f64, r: f64) 
 fn interruptor(l: &mut Lienzo, x: f64, y: f64, on: bool) {
     #[cfg(test)]
     crate::idioma::CAJAS.with(|c| c.borrow_mut().push((x - 6.0, y, x + 40.0, y + 22.0, "interruptor".into())));
-    l.rrect(x, y, 40.0, 22.0, 11.0, if on { ACENTO() } else { TRAZO() }, 1.0);
-    l.circulo(x + if on { 29.0 } else { 11.0 }, y + 11.0, 8.0, if on { CARBON_FIJO } else { BLANCO });
+    l.palanca(x, y, on);
 }
 
 fn boton(l: &mut Lienzo, x: f64, y: f64, w: f64, h: f64, txt: &str, primario: bool, hover: bool) {
     if primario {
-        l.rrect(x, y, w, h, 14.0, ACENTO(), 1.0);
+        l.realce(x, y, w, h, 14.0);
         if hover {
             l.rrect(x, y, w, h, 14.0, rgb(255, 255, 255), 0.18);
         }
         l.texto_centrado(x + w / 2.0, y + h / 2.0 - 10.0, txt, F_SEMI14, OSCURO);
     } else {
-        l.rrect(x, y, w, h, 14.0, CARBON(), if hover { 0.14 } else { 0.08 });
+        let a = if hover { 0.06 } else { 0.0 };
+        l.velo(x, y, w, h, 14.0, CARBON(), (0.12 + a, 0.07 + a));
+        l.filo(x, y, w, h, 14.0);
         l.texto_centrado(x + w / 2.0, y + h / 2.0 - 10.0, txt, F_SEMI14, TEXTO());
     }
     anillo(l, hover, x, y, w, h, 14.0);
@@ -223,7 +224,7 @@ fn boton(l: &mut Lienzo, x: f64, y: f64, w: f64, h: f64, txt: &str, primario: bo
 /// Interruptor de una seccion de Mirador en el desplegable: icono sobre su nombre.
 fn seccion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, x: f64, ico: u8, nombre: &str, on: bool, idx: usize) {
     let (y, a) = (134.0, Accion::Alt(idx));
-    l.rrect(x, y, 44.0, 44.0, 12.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 0.7 });
+    l.sello(x, y, 44.0, 12.0, on.then(ACENTO));
     if hover == Some(a) {
         l.rrect(x, y, 44.0, 44.0, 12.0, CARBON(), 0.08);
     }
@@ -235,10 +236,13 @@ fn seccion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, x: f64, ico
 
 /// Fondo de toda tarjeta: liso; encendida o elegida lleva un velo del acento y su borde.
 fn carta(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), on: bool, encima: bool) {
+    l.sombra(x, y, w, h, r, CARBON_FIJO, if oscuro() { 0.16 } else { 0.05 });
     l.rrect(x, y, w, h, r, TARJ(), l.capa());
     if on {
-        l.rrect(x, y, w, h, r, ACENTO(), 0.13);
+        l.velo(x, y, w, h, r, ACENTO(), (0.22, 0.10));
         l.borde(x, y, w, h, r, ACENTO(), 0.55);
+    } else {
+        l.filo(x, y, w, h, r);
     }
     if encima {
         l.rrect(x, y, w, h, r, CARBON(), 0.06);
@@ -266,7 +270,7 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
         l.rrect(20.0, 76.0, 320.0, 52.0, 12.0, CARBON(), 0.05);
     }
     anillo(l, hover == Some(a), 20.0, 76.0, 320.0, 52.0, 12.0);
-    l.rrect(28.0, 84.0, 36.0, 36.0, 10.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.sello(28.0, 84.0, 36.0, 10.0, on.then(ACENTO));
     l.icono(0, 36.0, 92.0, if on { ACENTO_TXT() } else { TENUE() });
     l.texto(76.0, 82.0, "Mirador", F_SEMI14, TEXTO(), false);
     l.texto(76.0, 103.0, "Elige qué secciones muestra", F_REG12, SEC(), false);
@@ -279,7 +283,7 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
 
     // Estilo de la barra de tareas
     tarjeta(l, (16.0, 224.0, 328.0, 158.0), false, false);
-    l.rrect(28.0, 236.0, 36.0, 36.0, 10.0, PISTA(), 1.0);
+    l.sello(28.0, 236.0, 36.0, 10.0, None);
     l.icono(1, 36.0, 244.0, SEC());
     l.texto(76.0, 234.0, "Barra de tareas", F_SEMI14, TEXTO(), false);
     l.texto(76.0, 255.0, &format!("{}: {}", t("Estilo"), t(ESTILOS[cfg.barra as usize % ESTILOS.len()].0)), F_REG12, SEC(), false);
@@ -293,8 +297,9 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
     for (i, (a, ico, n, on)) in accesos.into_iter().enumerate() {
         let x = 16.0 + i as f64 * 84.0;
         eleccion(l, &mut z, hover, (x, 394.0, 76.0, 72.0, 16.0), on, a);
+        l.sello(x + 21.0, 401.0, 34.0, 10.0, Some(ACENTO()));
         l.icono(ico, x + 28.0, 408.0, ACENTO_TXT());
-        l.texto_centrado(x + 38.0, 437.0, n, F_REG12, TEXTO());
+        l.texto_centrado(x + 38.0, 441.0, n, F_REG12, TEXTO());
     }
 
     boton(l, 16.0, 482.0, 236.0, 44.0, "Abrir gestión", true, hover == Some(Accion::Gestion));
@@ -318,13 +323,19 @@ fn vivo_flyout(l: &mut Lienzo, con: &Consumo) {
 fn nav(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, y: f64, ico: u8, txt: &str, activo: bool, a: Accion) {
     let (x, w, h) = (12.0, 216.0, 36.0);
     if activo {
-        l.rrect(x, y, w, h, 12.0, ACENTO(), 0.22);
+        l.velo(x, y, w, h, 12.0, ACENTO(), (0.28, 0.16));
+        l.filo(x, y, w, h, 12.0);
     } else if hover == Some(a) {
         l.rrect(x, y, w, h, 12.0, CARBON(), 0.06);
     }
     anillo(l, hover == Some(a), x, y, w, h, 12.0);
-    l.icono(ico, 26.0, y + 8.0, if activo { ACENTO_TXT() } else { SEC() });
-    l.texto(56.0, y + 8.0, txt, if activo { F_SEMI14 } else { F_REG14 }, if activo { TEXTO() } else { SEC() }, false);
+    if activo {
+        l.realce(17.0, y + 5.0, 26.0, 26.0, 8.0);
+    } else {
+        l.sello(17.0, y + 5.0, 26.0, 8.0, None);
+    }
+    l.icono_de(ico, 20.5, y + 8.5, 19.0, if activo { CARBON_FIJO } else { SEC() });
+    l.texto(54.0, y + 8.0, txt, if activo { F_SEMI14 } else { F_REG14 }, if activo { TEXTO() } else { SEC() }, false);
     z.push(Zona { x, y, w, h, a });
 }
 
@@ -332,7 +343,7 @@ fn nav(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, y: f64, ico: u8
 fn teja(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (f64, f64, f64), ico: u8, nombre: &str, on: bool, a: Accion) {
     let h = 56.0;
     carta(l, (x, y, w, h, 14.0), on, hover == Some(a));
-    l.rrect(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.sello(x + 10.0, y + 10.0, 36.0, 10.0, on.then(ACENTO));
     l.icono(ico, x + 18.0, y + 18.0, if on { ACENTO_TXT() } else { TENUE() });
     interruptor(l, x + w - 52.0, y + 17.0, on);
     l.texto(x + 56.0, y + 19.0, nombre, F_SEMI13, if on { TEXTO() } else { SEC() }, false);
@@ -344,7 +355,7 @@ fn opcion(l: &mut Lienzo, z: &mut Vec<Zona>, hover: Option<Accion>, (x, y, w): (
     let h = 72.0;
     let encima = a.is_some() && hover == a;
     carta(l, (x, y, w, h, 16.0), on, encima);
-    l.rrect(x + 16.0, y + 18.0, 36.0, 36.0, 10.0, if on { ACENTO() } else { PISTA() }, if on { 0.16 } else { 1.0 });
+    l.sello(x + 16.0, y + 18.0, 36.0, 10.0, on.then(ACENTO));
     l.icono(ico, x + 24.0, y + 26.0, if on { ACENTO_TXT() } else { TENUE() });
     l.texto(x + 64.0, y + 15.0, nombre, F_SEMI14, TEXTO(), false);
     l.texto(x + 64.0, y + 37.0, desc, F_REG12, SEC(), false);
@@ -504,7 +515,7 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
         nav(l, &mut z, hover, y, *ico, nombre, ctx.pagina == i as u8, Accion::Pagina(i as u8));
     }
     // tarjeta En vivo: carcasa y rotulos fijos (las cifras se pintan aparte)
-    l.rrect(12.0, 504.0, 216.0, 80.0, 14.0, TARJ(), l.capa());
+    carta(l, (12.0, 504.0, 216.0, 80.0, 14.0), false, false);
     l.circulo(28.0, 524.0, 3.5, ACENTO());
     l.texto(40.0, 517.0, "EN VIVO", F_REG11, SEC(), false);
     l.texto(28.0, 561.0, "RAM", F_REG11, TENUE(), false);
@@ -530,7 +541,8 @@ pub fn dibujar_gestion(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Opti
 fn pagina_mirador(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     let y = 60.0;
     l.rrect_deg(CX, y, CW, 100.0, 20.0, ACENTO(), ACENTO_2(), 1.0);
-    l.borde(CX, y, CW, 100.0, 20.0, CARBON_FIJO, 0.12);
+    l.brillo(CX + CW - 66.0, y + 40.0, 58.0, BLANCO, 0.30); // luz tras la marca, sin salirse de la tarjeta
+    l.filo(CX, y, CW, 100.0, 20.0);
     l.marca(CX + CW - 104.0, y + 12.0, 76.0);
     l.texto(CX + 28.0, y + 12.0, "Mirador", F_SEMI26, CARBON_FIJO, false);
     l.texto(CX + 28.0, y + 51.0, "Panel de monitoreo del escritorio", F_REG14, CARBON_FIJO, false);
@@ -825,13 +837,14 @@ fn pagina_isla(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, 
     rotulo(l, 406.0, "QUÉ TRAE");
     for (i, (n, ico)) in crate::isla::PAGINAS.iter().enumerate() {
         let (col, fila_i) = (i % 5, i / 5);
-        let (x, y, a) = (CX + col as f64 * 108.0, 426.0 + fila_i as f64 * 78.0, Accion::VerIsla(i as u8));
-        eleccion(l, z, hover, (x, y, 98.0, 68.0, 14.0), false, a);
-        l.icono(*ico, x + 39.0, y + 12.0, ACENTO_TXT());
-        l.texto_centrado(x + 49.0, y + 42.0, n, F_REG11, TEXTO());
+        let (x, y, a) = (CX + col as f64 * 131.0, 424.0 + fila_i as f64 * 56.0, Accion::VerIsla(i as u8));
+        eleccion(l, z, hover, (x, y, 124.0, 48.0, 14.0), false, a);
+        l.sello(x + 8.0, y + 9.0, 30.0, 9.0, Some(ACENTO()));
+        l.icono_de(*ico, x + 14.0, y + 15.0, 18.0, ACENTO_TXT());
+        l.texto_corto(x + 44.0, y + 16.0, n, F_REG11, TEXTO(), 76.0);
     }
-    l.texto(CX, 590.0, "Púlsalas para abrirla en esa página. Dentro, la rueda del ratón pasa de una a otra.", F_REG12, SEC(), false);
-    l.texto(CX, 612.0, "Sobre la canción, la rueda cambia el volumen de ese programa. El clima se enciende al escribir tu ciudad.", F_REG12, SEC(), false);
+    l.texto(CX, 538.0, "Púlsalas para abrirla en esa página. Dentro, la rueda del ratón pasa de una a otra.", F_REG12, SEC(), false);
+    l.texto(CX, 560.0, "Sobre la canción, la rueda cambia el volumen de ese programa. El clima se enciende al escribir tu ciudad.", F_REG12, SEC(), false);
 }
 
 fn pagina_sonido(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option<Accion>) {
@@ -921,7 +934,7 @@ fn pagina_apariencia(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Opt
 
 fn pagina_rendimiento(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     cabecera(l, "Rendimiento", "Lo que gasta Ascua y cuándo se detiene");
-    l.rrect(CX, 132.0, CW, 132.0, 16.0, TARJ(), l.capa());
+    carta(l, (CX, 132.0, CW, 132.0, 16.0), false, false);
     l.texto(CX + 24.0, 177.0, "Memoria", F_REG12, SEC(), false);
     l.texto(CX + 24.0, 233.0, "Procesador de todo el equipo", F_REG12, SEC(), false);
     l.texto(571.0, 144.0, "PROCESADOR, ÚLTIMAS LECTURAS", F_REG11, TENUE(), false);
@@ -947,7 +960,7 @@ fn pagina_general(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Context
     };
     opcion(l, z, hover, (CX, 132.0, CW), 16, "Abrir con Windows", d, ctx.arranque == Arranque::Si, e, Some(Accion::Arranque));
     rotulo(l, 224.0, "ACERCA DE");
-    l.rrect(CX, 246.0, CW, 152.0, 16.0, TARJ(), l.capa());
+    carta(l, (CX, 246.0, CW, 152.0, 16.0), false, false);
     l.marca(309.0, 274.0, 96.0);
     l.texto(433.0, 264.0, "ascua", F_SEMI26, TEXTO(), false);
     l.texto(433.0, 303.0, &format!("{} {} · {} {}", t("Versión"), env!("CARGO_PKG_VERSION"), t("Creada por"), env!("CARGO_PKG_AUTHORS")), F_REG14, SEC(), false);
