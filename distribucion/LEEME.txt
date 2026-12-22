@@ -5,7 +5,7 @@ Creada por Ryu. © 2026 Ryu. Todos los derechos reservados (ver LICENCIA.txt).
 QUÉ HACE
 - Mirador: panel en el escritorio con hora, procesador, memoria, gráfica, todos los discos, red, batería y los programas que más usan el equipo. Se mueve con el ratón, tiene tres tamaños y puede dibujar el último minuto.
 - Barra de tareas: ocho estilos (los que recortan la barra, con borde fino), tres niveles de transparencia, ocultarla mientras no se usa y, en las versiones de Windows 11 que lo permiten, ponerla abajo, arriba o a un lado.
-- Isla dinámica: una píldora con la hora que se abre al acercar el ratón. Trae volumen, música, micrófono, calendario, clima, temporizador, recordatorios, estado del equipo, estante de archivos y capturas, portapapeles y traductor. La rueda del ratón pasa de una página a otra. Se apaga o se cambia de sitio en Gestión, Isla dinámica.
+- Isla dinámica: una píldora con la hora que se abre al acercar el ratón. Trae volumen, música, micrófono, calendario, clima, temporizador, recordatorios, estado del equipo, estante de archivos y capturas, portapapeles y traductor, que corrige las erratas antes de traducir. La rueda del ratón pasa de una página a otra. Se apaga o se cambia de sitio en Gestión, Isla dinámica.
 - Sonido: mezclador junto al reloj con el volumen de cada aplicación. La rueda del ratón sobre el icono sube o baja; el clic central silencia.
 - Micrófono: icono verde si alguien te escucha y rojo en silencio. Dice qué aplicaciones lo usan y lo silencia para todas o para una. Al cerrar Ascua se devuelve como estaba.
 - Apariencia: tema claro, oscuro o el de Windows, y el color del fondo de pantalla o uno fijo.
@@ -42,7 +42,7 @@ Created by Ryu. © 2026 Ryu. All rights reserved (see LICENCIA.txt).
 WHAT IT DOES
 - Dashboard: a desktop panel with the time, processor, memory, graphics, every disk, network, battery and the heaviest programs. You can move it with the mouse, it has three sizes and it can graph the last minute.
 - Taskbar: eight styles (the ones that cut the bar out have a fine border), three transparency levels, hiding it while it is not in use and, on the Windows 11 versions that allow it, placing it at the bottom, top or side.
-- Dynamic island: a pill with the time that opens when the mouse gets close. It has volume, music, microphone, calendar, weather, timer, reminders, computer status, a shelf for files and screenshots, clipboard and translator. The mouse wheel moves between pages. Turn it off or move it in settings, Dynamic island.
+- Dynamic island: a pill with the time that opens when the mouse gets close. It has volume, music, microphone, calendar, weather, timer, reminders, computer status, a shelf for files and screenshots, clipboard and a translator that fixes typos first. The mouse wheel moves between pages. Turn it off or move it in settings, Dynamic island.
 - Sound: a mixer next to the clock with the volume of each app. The mouse wheel over the icon turns it up or down; a middle click mutes.
 - Microphone: a green icon if someone is listening and red when muted. It tells you which apps use it and mutes it for all or one. When Ascua closes, it is left as it was.
 - Appearance: light, dark or the Windows theme, and the wallpaper color or a fixed one.
@@ -79,7 +79,7 @@ Criado por Ryu. © 2026 Ryu. Todos os direitos reservados (ver LICENCIA.txt).
 O QUE FAZ
 - Painel: na área de trabalho, com hora, processador, memória, placa de vídeo, todos os discos, rede, bateria e os programas que mais usam o computador. Pode ser movido com o mouse, tem três tamanhos e pode desenhar o último minuto.
 - Barra de tarefas: oito estilos (os que recortam a barra, com borda fina), três níveis de transparência, ocultá-la enquanto não é usada e, nas versões do Windows 11 que permitem, colocá-la embaixo, em cima ou de lado.
-- Ilha dinâmica: uma pílula com a hora que abre ao aproximar o mouse. Traz volume, música, microfone, calendário, clima, timer, lembretes, estado do computador, estante de arquivos e capturas, área de transferência e tradutor. A roda do mouse passa de uma página a outra. Desligue ou mude de lugar nas configurações, Ilha dinâmica.
+- Ilha dinâmica: uma pílula com a hora que abre ao aproximar o mouse. Traz volume, música, microfone, calendário, clima, timer, lembretes, estado do computador, estante de arquivos e capturas, área de transferência e tradutor, que corrige os erros antes de traduzir. A roda do mouse passa de uma página a outra. Desligue ou mude de lugar nas configurações, Ilha dinâmica.
 - Som: mixer ao lado do relógio com o volume de cada aplicativo. A roda do mouse sobre o ícone aumenta ou diminui; o clique do meio silencia.
 - Microfone: ícone verde se alguém escuta você e vermelho no mudo. Diz quais aplicativos o usam e o silencia para todos ou para um. Ao fechar o Ascua, volta como estava.
 - Aparência: tema claro, escuro ou o do Windows, e a cor do papel de parede ou uma fixa.

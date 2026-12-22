@@ -49,6 +49,7 @@ mod idioma;
 mod equipo;
 mod estante;
 mod portapapeles;
+mod ortografia;
 mod traductor;
 // El instalador es otro ejecutable (bin/instalar.rs); aqui solo se prueban sus piezas.
 #[cfg(test)]

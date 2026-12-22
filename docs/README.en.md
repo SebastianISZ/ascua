@@ -25,7 +25,7 @@ Ascua is a free Windows app that brings together what usually takes three progra
 ## What is it for?
 
 - **Taskbar.** Eight styles: normal, transparent, glass, solid, islands, pills, floating and tabs. The ones that cut it out have a fine border. It has three transparency levels, can hide while you are not using it and, if your Windows allows it, goes at the bottom, top or side.
-- **Dynamic island.** A pill with the time that opens when the mouse gets close: volume, music, microphone, calendar, weather, timer, reminders, computer status, a shelf for files and screenshots, a clipboard and a translator that works as you type. It also shows the volume when it changes.
+- **Dynamic island.** A pill with the time that opens when the mouse gets close: volume, music, microphone, calendar, weather, timer, reminders, computer status, a shelf for files and screenshots, a clipboard and a translator that works as you type and fixes typos first. It also shows the volume when it changes.
 - **Dashboard.** A desktop panel with the time, processor, memory, graphics, every disk, network, battery and the heaviest programs. Put it anywhere, in three sizes, and it can graph the last minute.
 - **Sound and microphone.** Two icons next to the clock. One opens the volume of each app; the other tells you who is using your microphone and mutes it for all of them or just one.
 - **Appearance.** Light, dark or the Windows theme, and the color of your wallpaper or one you choose.
@@ -36,7 +36,7 @@ Ascua is a free Windows app that brings together what usually takes three progra
 ## The windows
 
 <table>
-<tr><td width="50%" align="center"><img src="imagenes/en/isla.webp" alt="The dynamic island: volume, microphone, calendar and weather" width="100%"><br><sub>The dynamic island: volume, microphone, calendar and weather</sub></td><td width="50%" align="center"><img src="imagenes/en/barra.webp" alt="The taskbar: eight styles, position and transparency" width="100%"><br><sub>The taskbar: eight styles, position and transparency</sub></td></tr>
+<tr><td width="50%" align="center"><img src="imagenes/en/isla.webp" alt="The dynamic island: controls, translator, shelf and weather" width="100%"><br><sub>The dynamic island: controls, translator, shelf and weather</sub></td><td width="50%" align="center"><img src="imagenes/en/barra.webp" alt="The taskbar: eight styles, position and transparency" width="100%"><br><sub>The taskbar: eight styles, position and transparency</sub></td></tr>
 <tr><td width="50%" align="center"><img src="imagenes/en/piezas.webp" alt="Panel, mixer and fox menu" width="100%"><br><sub>Panel, mixer and fox menu</sub></td><td width="50%" align="center"><img src="imagenes/en/temas.webp" alt="Light and dark theme" width="100%"><br><sub>Light and dark theme</sub></td></tr>
 <tr><td align="center"><img src="imagenes/en/perfiles.webp" alt="Profiles" width="100%"><br><sub>Profiles</sub></td><td align="center"><img src="imagenes/en/avisos.webp" alt="Alerts and shortcuts" width="100%"><br><sub>Alerts and shortcuts</sub></td></tr>
 <tr><td align="center"><img src="imagenes/en/general.webp" alt="Language, startup and privacy" width="100%"><br><sub>Language, startup and privacy</sub></td><td align="center"><img src="imagenes/en/instalador.webp" alt="The installer" width="100%"><br><sub>The installer</sub></td></tr>

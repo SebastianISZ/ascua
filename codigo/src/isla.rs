@@ -161,6 +161,8 @@ enum Respuesta {
     Ciudad(Option<Option<Ciudad>>),
     Tiempo(Option<Tiempo>),
     Traduccion(traductor::Encargo, Result<traductor::Resultado, traductor::Fallo>),
+    /// Si se pudo abrir lo que se pulso en el estante.
+    Abierto(bool),
 }
 
 /// Donde va y si toca verla.
@@ -642,6 +644,11 @@ impl Isla {
                     self.buscando = false;
                     self.fallo = if r.is_none() { "No hay conexión a internet" } else { "No conozco esa ciudad. Prueba con otra cercana." };
                 }
+                Respuesta::Abierto(bien) => {
+                    if !bien && self.pagina == P_ESTANTE {
+                        self.fallo = "No se pudo abrir: ¿sigue ahí?";
+                    }
+                }
                 Respuesta::Traduccion(de, r) => {
                     let otra = self.tradu.llego(de, r);
                     self.sube = 0;
@@ -825,7 +832,7 @@ impl Isla {
             P_NOTAS => format!("{}{}{}{:?}{}{}{}", self.campo, self.cursor, self.nota, self.agenda.lista, self.primera, self.fallo, agenda::ahora()),
             P_ESTANTE => format!("{:?}{}{}", self.estante.items, self.primera, self.fallo),
             P_PORTA => format!("{:?}{}{}", self.porta.items, self.primera, self.fallo),
-            P_TRADU => format!("{}{}{}{:?}{}{:?}{}{:?}{}", self.agenda.traductor, self.campo, self.cursor, (self.tradu.ahora.origen, self.tradu.ahora.destino), self.tradu.salida, self.tradu.detectado, self.tradu.esperando, self.tradu.fallo, self.sube) + self.fallo,
+            P_TRADU => format!("{}{}{}{:?}{}{:?}{}{:?}{}", self.agenda.traductor, self.campo, self.cursor, (self.tradu.ahora.origen, self.tradu.ahora.destino), self.tradu.salida, (&self.tradu.detectado, &self.tradu.entendido), self.tradu.esperando, self.tradu.fallo, self.sube) + self.fallo,
             _ => format!("{:?}", self.equipo.map(|q| [q.cpu, q.grados, q.memoria, q.gpu, q.disco, q.red / 104_857.6].map(|v| v.round()))),
         };
         comun + &suyo
@@ -1330,8 +1337,14 @@ impl Isla {
             p.parrafo(127.0, &v, &r, self.sube.min(r.len().saturating_sub(RENGLONES)), if e.esperando { SEC() } else { TEXTO() });
             p.icono(I_COPIAR, (356.0, 127.0, 28.0, 28.0), ACENTO_TXT(), Boton::TraduCopiar);
         }
-        let (texto, c) = if self.fallo.is_empty() { ("MyMemory, en línea", SEC()) } else { (self.fallo, if BIEN.contains(&self.fallo) { USO() } else { MUDO() }) };
-        p.l.texto_corto(20.0, 188.0, texto, F_REG11, c, 250.0);
+        // Lo que se entendio, si hubo que ponerlo en limpio: nada se cambia sin decirlo.
+        match e.entendido.as_deref().filter(|_| self.fallo.is_empty() && e.fallo.is_none() && !e.salida.is_empty()) {
+            Some(x) => p.ajeno(20.0, 188.0, &format!("{}: {}", t("Se entendió"), crate::portapapeles::resumen(x)), F_REG11, SEC(), 300.0),
+            None => {
+                let (texto, c) = if self.fallo.is_empty() { ("MyMemory, en línea", SEC()) } else { (self.fallo, if BIEN.contains(&self.fallo) { USO() } else { MUDO() }) };
+                p.l.texto_corto(20.0, 188.0, texto, F_REG11, c, 250.0);
+            }
+        }
         let w = p.l.medir("Apagar", F_REG11) + 12.0;
         let b = Boton::TraduApagar;
         p.l.texto(390.0, 188.0, "Apagar", F_REG11, if p.res == Some(b) { TEXTO() } else { ACENTO_TXT() }, true);
@@ -1559,7 +1572,10 @@ impl Isla {
                 self.primera = 0;
             }
             Boton::EstanteAbrir(i) => {
-                self.fallo = if self.estante.items.get(i).map_or(true, |r| crate::estante::abrir(r)) { "" } else { "No se pudo abrir: ¿sigue ahí?" };
+                self.fallo = "";
+                if let Some(r) = self.estante.items.get(i).cloned() {
+                    self.en_otro_hilo(move || Respuesta::Abierto(crate::estante::abrir(&r)));
+                }
             }
             Boton::EstanteQuitar(i) => self.cambiar_estante(|e| _ = e.quitar(i)),
             Boton::EstanteLimpiar => self.cambiar_estante(|e| _ = e.limpiar()),
@@ -2161,6 +2177,10 @@ mod pruebas {
         (i.agenda.traductor, i.fallo) = (false, "No se pudo guardar en el disco.");
         v.push(("tradu-apagado".into(), i));
         let mut i = de_muestra(P_TRADU);
+        i.campo = "donde esta kenji".into();
+        (i.tradu.salida, i.tradu.entendido) = ("Where's Kenji?".into(), Some("¿Dónde está Kenji?".into()));
+        v.push(("tradu-limpio".into(), i));
+        let mut i = de_muestra(P_TRADU);
         i.campo.clear();
         (i.tradu, i.foco) = (traductor::Estado::nuevo(1), Some(Boton::Campo));
         v.push(("tradu-vacio".into(), i));
@@ -2329,6 +2349,19 @@ mod pruebas {
             DestroyWindow(h);
             assert!(antes.contains("tren") && antes.starts_with("Bueno"), "{antes} {:?}", i.tradu.fallo);
         }
+    }
+
+    #[test]
+    fn abrir_del_estante_no_espera_en_la_ventana() {
+        let mut i = de_muestra(P_ESTANTE);
+        i.estante = crate::estante::Estante::de_texto("C:\\no existe\\nada.txt\n");
+        unsafe { i.activar(Boton::EstanteAbrir(0)) };
+        assert_eq!(i.fallo, "");
+        while i.llega.lock().unwrap().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        unsafe { i.recibir() };
+        assert_eq!(i.fallo, "No se pudo abrir: ¿sigue ahí?");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! Se traduce frase a frase: al seguir escribiendo solo viaja la frase que cambio, y el cupo dura mucho mas.
 
 use crate::clima::{cadena, dentro, para_url, pedir_o_codigo};
+use crate::ortografia::{self, Revisor};
 use std::sync::Mutex;
 
 /// Letras que caben en el cuadro.
@@ -19,6 +20,8 @@ pub const IDIOMAS: [(&str, &str); 7] = [("auto", "Detectar"), ("es", "Español")
 pub struct Resultado {
     pub texto: String,
     pub detectado: Option<String>,
+    /// Lo que se tradujo, si antes hubo que ponerlo en limpio.
+    pub entendido: Option<String>,
     /// A que idioma se tradujo: no es el pedido si el texto ya estaba en el.
     pub destino: String,
 }
@@ -181,43 +184,57 @@ fn una(frase: &str, origen: &str, destino: &str, cache: &Mutex<Cache>, traer: Tr
 
 /// Traduce por HTTPS. Espera: se llama fuera del hilo de las ventanas. `pista`: idioma ya detectado en lo que se escribia.
 pub fn traducir(texto: &str, origen: &str, destino: &str, pista: Option<String>, cache: &Mutex<Cache>) -> Result<Resultado, Fallo> {
-    con(texto, origen, destino, pista, cache, &de_internet)
+    ortografia::con_windows(|r| con(texto, origen, destino, pista, cache, &de_internet, r))
 }
 
-fn con(texto: &str, origen: &str, destino: &str, pista: Option<String>, cache: &Mutex<Cache>, traer: Traer) -> Result<Resultado, Fallo> {
+#[allow(clippy::too_many_arguments)]
+fn con(texto: &str, origen: &str, destino: &str, pista: Option<String>, cache: &Mutex<Cache>, traer: Traer, revisor: Revisor) -> Result<Resultado, Fallo> {
     let v = tramos(texto);
+    // Sin saber el idioma no se puede corregir nada.
+    let en_limpio = |t: &str, idioma: &str| if idioma == "auto" { None } else { ortografia::limpiar(t, idioma, revisor).filter(|l| l.len() <= MAX_TRAMO) };
     let (mut origen, mut destino) = (origen.to_string(), destino.to_string());
     let (mut guia, mut detectado) = (("", String::new()), None);
     if origen == "auto" {
         // La frase mas larga dice en que idioma esta el resto: una palabra suelta engana.
         let g = v.iter().map(|t| t.trim()).max_by_key(|t| t.len()).unwrap_or("");
         let de = pista.unwrap_or(origen);
-        let r = match una(g, &de, &destino, cache, traer) {
+        let limpio = en_limpio(g, &de);
+        let pide = limpio.as_deref().unwrap_or(g);
+        let r = match una(pide, &de, &destino, cache, traer) {
             Err(Fallo::Mismo) => {
                 destino = alternativa(&destino).into();
-                una(g, &de, &destino, cache, traer)?
+                una(pide, &de, &destino, cache, traer)?
             }
             r => r?,
         };
         detectado = r.1.or((de != "auto").then_some(de));
-        guia = (g, r.0);
         origen = detectado.clone().unwrap_or("auto".into());
+        // Recien sabido el idioma: si habia algo que corregir, se deja para el repaso de abajo.
+        if limpio.is_some() || base(&origen) == base(&destino) || en_limpio(g, &origen).is_none() {
+            guia = (g, r.0);
+        }
     }
-    let mut salida = String::new();
+    let (mut salida, mut entendido, mut corregido) = (String::new(), String::new(), false);
     for t in v {
         let limpio = t.trim();
         let i = t.len() - t.trim_start().len();
         salida.push_str(&t[..i]);
+        let mejor = if limpio.is_empty() { None } else { en_limpio(limpio, &origen) };
+        corregido |= mejor.is_some();
+        let mejor = mejor.as_deref().unwrap_or(limpio);
+        entendido.push_str(&t[..i]);
+        entendido.push_str(mejor);
+        entendido.push_str(&t[i + limpio.len()..]);
         if !limpio.is_empty() && limpio == guia.0 {
             salida.push_str(&guia.1);
         } else if limpio.chars().any(|c| c.is_alphabetic()) {
-            salida.push_str(&una(limpio, &origen, &destino, cache, traer)?.0);
+            salida.push_str(&una(mejor, &origen, &destino, cache, traer)?.0);
         } else {
             salida.push_str(limpio);
         }
         salida.push_str(&t[i + limpio.len()..]);
     }
-    Ok(Resultado { texto: salida, detectado, destino })
+    Ok(Resultado { texto: salida, detectado, entendido: corregido.then_some(entendido), destino })
 }
 
 /// Lo que se pide de una vez: texto, origen y destino.
@@ -238,6 +255,7 @@ pub struct Estado {
     pub esperando: bool,
     pub salida: String,
     pub detectado: Option<String>,
+    pub entendido: Option<String>,
     pub fallo: Option<Fallo>,
     pub cache: std::sync::Arc<Mutex<Cache>>,
 }
@@ -274,7 +292,7 @@ impl Estado {
         let vigente = self.ahora == de;
         match r {
             Ok(r) => {
-                (self.salida, self.detectado, self.fallo) = (r.texto, r.detectado, None);
+                (self.salida, self.detectado, self.entendido, self.fallo) = (r.texto, r.detectado, r.entendido, None);
                 if let Some(i) = indice(&r.destino).filter(|i| vigente && *i != de.destino) {
                     self.ahora.destino = i;
                     self.pedido = Some(self.ahora.clone());
@@ -314,7 +332,7 @@ impl Estado {
         if !self.salida.is_empty() {
             self.ahora.texto = std::mem::take(&mut self.salida).chars().take(MAX_TEXTO).collect();
         }
-        self.detectado = None;
+        (self.detectado, self.entendido) = (None, None);
     }
 }
 
@@ -327,6 +345,10 @@ fn girar(i: u8, primero: u8, adelante: bool) -> u8 {
 mod pruebas {
     use super::*;
     use std::cell::RefCell;
+
+    fn nada(_: &str, _: &str) -> Vec<ortografia::Duda> {
+        Vec::new()
+    }
 
     fn bien(t: &str, i: &str) -> String {
         format!(r#"{{"responseData":{{"translatedText":"{t}","match":1,"detectedLanguage":"{i}"}},"quotaFinished":false,"responseDetails":"","responseStatus":200,"matches":[]}}"#)
@@ -375,13 +397,32 @@ mod pruebas {
             pedidas.borrow_mut().push(format!("{f}|{p}"));
             Ok(bien(&f.to_uppercase(), "en"))
         };
-        let r = con("Good morning everyone. How", "auto", "es", None, &c, &traer).unwrap();
+        let r = con("Good morning everyone. How", "auto", "es", None, &c, &traer, &nada).unwrap();
         assert_eq!((r.texto.as_str(), r.detectado.as_deref(), r.destino.as_str()), ("GOOD MORNING EVERYONE. HOW", Some("en"), "es"));
         assert_eq!(pedidas.take(), ["Good morning everyone.|Autodetect|es", "How|en|es"]);
-        con("Good morning everyone. How are\n12 !", "auto", "es", None, &c, &traer).unwrap();
+        con("Good morning everyone. How are\n12 !", "auto", "es", None, &c, &traer, &nada).unwrap();
         assert_eq!(pedidas.take(), ["How are|en|es"], "ni lo ya traducido ni las cifras se vuelven a pedir");
         (0..200).for_each(|i| _ = una(&format!("f{i}"), "en", "es", &c, &traer));
         assert_eq!(c.lock().unwrap().hechas.len(), MAX_CACHE);
+    }
+
+    #[test]
+    fn se_corrige_antes_de_traducir_y_se_cuenta() {
+        let (c, pedidas) = (Mutex::new(Cache::default()), RefCell::new(Vec::new()));
+        let traer = |f: &str, p: &str| {
+            pedidas.borrow_mut().push(format!("{f}|{p}"));
+            Ok(bien(&f.to_uppercase(), "es"))
+        };
+        let r = con("q haces. Todo bien", "es", "en", None, &c, &traer, &nada).unwrap();
+        assert_eq!((r.texto.as_str(), r.entendido.as_deref()), ("QUE HACES. TODO BIEN", Some("que haces. Todo bien")));
+        assert_eq!(pedidas.take(), ["que haces.|es|en", "Todo bien|es|en"]);
+        // Sin idioma elegido, se corrige en cuanto se sabe cual es, y con el idioma ya sabido no se pregunta dos veces.
+        let r = con("tmb voy", "auto", "en", None, &c, &traer, &nada).unwrap();
+        assert_eq!((r.texto.as_str(), r.entendido.as_deref()), ("TAMBIÉN VOY", Some("también voy")));
+        assert_eq!(pedidas.take(), ["tmb voy|Autodetect|en", "también voy|es|en"]);
+        con("tmb voy ya", "auto", "en", Some("es".into()), &c, &traer, &nada).unwrap();
+        assert_eq!(pedidas.take(), ["también voy ya|es|en"]);
+        assert_eq!(con("todo bien aqui", "es", "en", None, &c, &traer, &nada).unwrap().entendido, None);
     }
 
     #[test]
@@ -392,7 +433,7 @@ mod pruebas {
             c.lock().unwrap().cerrada = true; // se apaga con la primera frase en camino
             Ok(bien(f, "en"))
         };
-        assert_eq!(con("One thing here. Two things. Three things.", "en", "es", None, &c, &traer), Err(Fallo::Conexion));
+        assert_eq!(con("One thing here. Two things. Three things.", "en", "es", None, &c, &traer, &nada), Err(Fallo::Conexion));
         assert_eq!(n.take(), 1);
     }
 
@@ -400,7 +441,7 @@ mod pruebas {
     fn un_idioma_detectado_absurdo_no_da_vueltas() {
         let c = Mutex::new(Cache::default());
         for i in ["auto", "AUTO", "Autodetect"] {
-            assert_eq!(con("Hola", "auto", "en", None, &c, &|_, _| Ok(SOLO.replace("\"es\"", &format!("\"{i}\"")))), Err(Fallo::Servicio));
+            assert_eq!(con("Hola", "auto", "en", None, &c, &|_, _| Ok(SOLO.replace("\"es\"", &format!("\"{i}\""))), &nada), Err(Fallo::Servicio));
         }
     }
 
@@ -413,10 +454,10 @@ mod pruebas {
             "es|en" => bien("Good morning", ""),
             _ => panic!("{p}"),
         });
-        let r = con("Buenos días", "auto", "es", None, &c, &traer).unwrap();
+        let r = con("Buenos días", "auto", "es", None, &c, &traer, &nada).unwrap();
         assert_eq!((r.texto.as_str(), r.detectado.as_deref(), r.destino.as_str()), ("Good morning", Some("es"), "en"));
-        assert_eq!(con("Hola", "es", "es", None, &c, &traer), Err(Fallo::Mismo));
-        assert_eq!(con("Hola", "auto", "es", None, &c, &|_, _| Err(Fallo::Conexion)), Err(Fallo::Conexion));
+        assert_eq!(con("Hola", "es", "es", None, &c, &traer, &nada), Err(Fallo::Mismo));
+        assert_eq!(con("Hola", "auto", "es", None, &c, &|_, _| Err(Fallo::Conexion), &nada), Err(Fallo::Conexion));
     }
 
     #[test]
@@ -429,7 +470,7 @@ mod pruebas {
         let (p, pista) = e.toca(false).unwrap();
         assert!(pista.is_none() && e.toca(true).is_none(), "una consulta a la vez");
         e.ahora.texto.push_str(" sentence");
-        let ok = |t: &str, d: &str| Ok(Resultado { texto: t.into(), detectado: Some("en".into()), destino: d.into() });
+        let ok = |t: &str, d: &str| Ok(Resultado { texto: t.into(), entendido: None, detectado: Some("en".into()), destino: d.into() });
         assert!(e.llego(p, ok("Esto es", "es")), "cambio mientras tanto: hay que volver a pedir");
         assert_eq!(e.salida, "Esto es");
         let (p, pista) = e.toca(false).unwrap();
@@ -472,9 +513,9 @@ mod pruebas {
     #[ignore = "usa internet"]
     fn traduce_de_verdad() {
         let c = Mutex::new(Cache::default());
-        for (t, o, d, bien) in [("hola", "es", "pt", "olá"), ("buenas noches", "es", "pt", "boa noite"), ("The train leaves at noon.", "en", "es", "mediodía"), ("gracias", "auto", "en", "thank")] {
+        for (t, o, d, bien) in [("hola", "es", "pt", "olá"), ("buenas noches", "es", "pt", "boa noite"), ("The train leaves at noon.", "en", "es", "mediodía"), ("gracias", "auto", "en", "thank"), ("Donde tan los aiko", "es", "en", "aiko"), ("donde esta la caza de kenji", "auto", "en", "kenji"), ("aiko dise que no puede", "es", "en", "aiko"), ("q haces kenji", "es", "en", "kenji"), ("tmb voy xq kiero", "auto", "pt", "também"), ("were is my frend kenji", "en", "es", "kenji")] {
             let r = traducir(t, o, d, None, &c).unwrap();
-            println!("{t} -> {}", r.texto);
+            println!("{t} -> {:?} -> {}", r.entendido, r.texto);
             assert!(r.texto.to_lowercase().contains(bien), "{t} -> {}", r.texto);
         }
         for (t, o, d) in [("The meeting starts at five. Bring the documents, please.", "auto", "es"), ("Buenos días a todos", "auto", "es"), ("Bom dia", "pt", "ja")] {

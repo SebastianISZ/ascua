@@ -25,7 +25,7 @@ Ascua es una aplicación gratuita para Windows que reúne en un solo lugar lo qu
 ## ¿Para qué sirve?
 
 - **Barra de tareas.** Ocho estilos: normal, transparente, vidrio, sólido, islas, píldoras, flotante y pestañas. Los que la recortan llevan un borde fino. Tiene tres niveles de transparencia, puede ocultarse mientras no la usas y, si tu Windows lo permite, va abajo, arriba o a un lado.
-- **Isla dinámica.** Una píldora con la hora que se abre al acercar el ratón: volumen, música, micrófono, calendario, clima, temporizador, recordatorios, estado del equipo, un estante para archivos y capturas, un portapapeles y un traductor que traduce mientras escribes. También enseña el volumen cuando cambia.
+- **Isla dinámica.** Una píldora con la hora que se abre al acercar el ratón: volumen, música, micrófono, calendario, clima, temporizador, recordatorios, estado del equipo, un estante para archivos y capturas, un portapapeles y un traductor que traduce mientras escribes y corrige las erratas antes. También enseña el volumen cuando cambia.
 - **Mirador.** Panel en el escritorio con hora, procesador, memoria, gráfica, todos los discos, red, batería y los programas que más gastan. Lo pones donde quieras, en tres tamaños, y puede dibujar el último minuto.
 - **Sonido y micrófono.** Dos iconos junto al reloj. Uno abre el volumen de cada aplicación; el otro dice quién usa tu micrófono y lo silencia para todas o para una.
 - **Apariencia.** Tema claro, oscuro o el de Windows, y el color de tu fondo de pantalla o el que elijas.
@@ -36,7 +36,7 @@ Ascua es una aplicación gratuita para Windows que reúne en un solo lugar lo qu
 ## Las ventanas
 
 <table>
-<tr><td width="50%" align="center"><img src="docs/imagenes/es/isla.webp" alt="La isla dinámica: volumen, micrófono, calendario y clima" width="100%"><br><sub>La isla dinámica: volumen, micrófono, calendario y clima</sub></td><td width="50%" align="center"><img src="docs/imagenes/es/barra.webp" alt="La barra de tareas: ocho estilos, posición y transparencia" width="100%"><br><sub>La barra de tareas: ocho estilos, posición y transparencia</sub></td></tr>
+<tr><td width="50%" align="center"><img src="docs/imagenes/es/isla.webp" alt="La isla dinámica: controles, traductor, estante y clima" width="100%"><br><sub>La isla dinámica: controles, traductor, estante y clima</sub></td><td width="50%" align="center"><img src="docs/imagenes/es/barra.webp" alt="La barra de tareas: ocho estilos, posición y transparencia" width="100%"><br><sub>La barra de tareas: ocho estilos, posición y transparencia</sub></td></tr>
 <tr><td width="50%" align="center"><img src="docs/imagenes/es/piezas.webp" alt="Panel, mezclador y menú del zorro" width="100%"><br><sub>Panel, mezclador y menú del zorro</sub></td><td width="50%" align="center"><img src="docs/imagenes/es/temas.webp" alt="Tema claro y oscuro" width="100%"><br><sub>Tema claro y oscuro</sub></td></tr>
 <tr><td align="center"><img src="docs/imagenes/es/perfiles.webp" alt="Perfiles" width="100%"><br><sub>Perfiles</sub></td><td align="center"><img src="docs/imagenes/es/avisos.webp" alt="Avisos y atajos" width="100%"><br><sub>Avisos y atajos</sub></td></tr>
 <tr><td align="center"><img src="docs/imagenes/es/general.webp" alt="Idioma, arranque y privacidad" width="100%"><br><sub>Idioma, arranque y privacidad</sub></td><td align="center"><img src="docs/imagenes/es/instalador.webp" alt="El instalador" width="100%"><br><sub>El instalador</sub></td></tr>

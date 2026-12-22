@@ -106,11 +106,20 @@ fn exacta(ruta: &str) -> Option<String> {
 }
 
 /// Abre un archivo o carpeta con su programa predeterminado. false si ya no esta o no se pudo.
+/// Espera: se llama fuera del hilo de las ventanas, porque un equipo de la red que no contesta tarda muchos segundos.
 pub unsafe fn abrir(ruta: &str) -> bool {
     let Some(exacta) = exacta(ruta) else { return false };
-    let verb = w("open");
-    let file = w(&exacta);
-    ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), null(), SW_SHOW) > 32
+    let (verbo, que) = (w("open"), w(&exacta));
+    let mut i: SHELLEXECUTEINFOW = std::mem::zeroed();
+    i.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    i.fMask = 0x100; // SEE_MASK_NOASYNC: este hilo acaba enseguida y sin esto la apertura se queda a medias
+    (i.lpVerb, i.lpFile, i.nShow) = (verbo.as_ptr(), que.as_ptr(), SW_SHOW as i32);
+    let com = CoInitializeEx(null_mut(), 6) >= 0;
+    let bien = ShellExecuteExW(&mut i) != 0;
+    if com {
+        CoUninitialize();
+    }
+    bien
 }
 
 /// Lee archivos copiados en el Explorador (`Ctrl+C`) usando `CF_HDROP`.

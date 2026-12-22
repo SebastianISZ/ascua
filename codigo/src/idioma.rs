@@ -421,6 +421,7 @@ const TEXTOS: &[(&str, &str, &str)] = &[
     ("Apagar", "Turn off", "Desligar"),
     ("Escribe o pega un texto", "Type or paste some text", "Digite ou cole um texto"),
     ("La traducción aparece mientras escribes", "The translation appears as you type", "A tradução aparece enquanto você digita"),
+    ("Se entendió", "Understood as", "Entendido como"),
     ("MyMemory, en línea", "MyMemory, online", "MyMemory, on-line"),
     ("Sin conexión para traducir", "No connection to translate", "Sem conexão para traduzir"),
     ("Se acabó el cupo gratuito de hoy", "Today's free quota is used up", "A cota grátis de hoje acabou"),
