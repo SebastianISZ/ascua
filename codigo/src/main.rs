@@ -88,6 +88,10 @@ const TIC_NORMAL: u32 = 1000;
 const TIC_CONGELADO: u32 = 2000;
 const MSG_GESTION: u32 = WM_APP + 2;
 const MSG_ISLAS: u32 = WM_APP + 3;
+/// Los iconos del escritorio cambiaron de sitio.
+const MSG_ESCRITORIO: u32 = WM_APP + 9;
+/// Cada cuanto se miran, con el Mirador a la vista.
+const ICONOS_MS: u64 = 4000;
 const MSG_ICONOS: u32 = WM_APP + 5;
 const MSG_MICRO: u32 = WM_APP + 6;
 // Dos avisos con el mismo numero se pisan: el icono del volumen llego a dejar de actualizarse por eso.
@@ -149,8 +153,11 @@ struct Estado {
     flyout: Option<Ventana>,
     gestion: Option<Ventana>,
     islas: Option<islas::Islas>,
-    /// La barra de tareas esta a la izquierda o a la derecha.
-    vertical: bool,
+    /// Los iconos del escritorio, para que el Mirador no los tape.
+    escritorio: Option<uia::Vigia>,
+    iconos_ms: u64,
+    /// Lado de la pantalla donde esta la barra de tareas: al cambiar se rehace todo lo puesto sobre ella.
+    lado: u8,
     /// Hasta entonces se esta moviendo de lado: no se toca.
     mudanza: u64,
     /// Los bloques en que esta partida la barra ahora (vacio: entera).
@@ -185,14 +192,14 @@ struct Mover {
 static mut ESTADO: Option<Estado> = None;
 
 impl Estado {
-    /// Estilo de la barra que se aplica: a un lado de la pantalla no se parte en bloques.
+    /// Estilo de la barra que se aplica.
     fn modo(&self) -> u8 {
-        if self.vertical && barra::recortada(self.cfg.barra) { barra::NORMAL } else { self.cfg.barra }
+        self.cfg.barra
     }
 
-    /// true si Ascua esconde la barra: a un lado de la pantalla, no.
+    /// true si Ascua esconde la barra.
     fn esconde(&self) -> bool {
-        self.cfg.ocultar && !self.vertical
+        self.cfg.ocultar
     }
 }
 
@@ -214,18 +221,20 @@ unsafe fn prioridad(atento: bool) {
 }
 
 /// Lo que muestra el panel con estos ajustes, la escala a la que cabe en su pantalla y donde queda.
-unsafe fn medidas(cfg: &Config, discos: usize, bateria: bool, esc: f64) -> (ui::Forma, f64, POINT) {
+unsafe fn medidas(cfg: &Config, discos: usize, bateria: bool, esc: f64, iconos: &[RECT]) -> (ui::Forma, f64, POINT) {
     let forma = ui::Forma { sec: cfg.secciones(), discos, graficas: cfg.graficas, bateria: cfg.bateria && bateria };
-    let m = lugar::pantalla(cfg.punto);
+    let m = lugar::sin_barra(lugar::pantalla(cfg.punto), recorte::franja());
     let esc = lugar::escala(esc * config::TAMANOS[cfg.tamano as usize % config::TAMANOS.len()], forma.alto(), &m);
     let px = |v: i32| (v as f64 * esc).round() as i32;
-    let (x, y) = lugar::colocar(&m, px(ui::ANCHO), px(forma.alto()), esc, cfg.esquina, cfg.punto);
+    let (an, al) = (px(ui::ANCHO), px(forma.alto()));
+    let (x, y) = lugar::esquivar(lugar::colocar(&m, an, al, esc, cfg.esquina, cfg.punto), &m, (an, al), px(8), iconos);
     (forma, esc, POINT { x, y })
 }
 
 /// Lleva el panel a la forma, el tamano y el sitio que tocan. true si hubo que crear otro lienzo (aun sin dibujar).
 unsafe fn ajustar_panel(e: &mut Estado) -> bool {
-    let (forma, esc, pos) = medidas(&e.cfg, e.discos, e.bateria, e.esc);
+    let iconos = e.escritorio.as_ref().and_then(|v| v.lectura()).unwrap_or_default();
+    let (forma, esc, pos) = medidas(&e.cfg, e.discos, e.bateria, e.esc, &iconos);
     let otro = e.pintor.forma != forma || e.pintor.s != esc;
     if otro {
         e.pintor = ui::Pintor::nuevo(esc, forma);
@@ -260,7 +269,7 @@ unsafe fn acabar_mover(e: &mut Estado, aqui: bool) {
     if aqui {
         let (an, al) = (e.pintor.ancho, e.pintor.alto);
         let centro = (e.pos.x + an / 2, e.pos.y + al / 2);
-        let m = lugar::pantalla(Some(centro));
+        let m = lugar::sin_barra(lugar::pantalla(Some(centro)), recorte::franja());
         let p = lugar::imantar((e.pos.x, e.pos.y), &m, an, al, e.pintor.s);
         // Soltado en una esquina, se queda con ella aunque cambien el tamano o las secciones; el punto dice en que pantalla.
         let esquina = (0..config::LIBRE).find(|i| lugar::colocar(&m, an, al, e.pintor.s, *i, None) == p);
@@ -394,9 +403,10 @@ unsafe fn cuidar_iconos(e: &mut Estado, visible: Option<(HWND, RECT)>) {
         }
         return n.ocultar();
     };
-    let alto = r.bottom - r.top;
+    // Las zonas van a lo largo y a lo ancho de la barra, este de pie o tumbada.
+    let (largo, alto) = recorte::medidas(&r);
     let zonas = if e.bloques.is_empty() {
-        vec![RECT { left: e.vertical as i32, top: !e.vertical as i32, right: r.right - r.left - e.vertical as i32, bottom: alto - !e.vertical as i32 }] // sin la linea de la propia barra
+        vec![RECT { left: 0, top: 1, right: largo, bottom: alto - 1 }] // sin la linea de la propia barra
     } else {
         recorte::caja(modo, alto, e.esc, recorte::arriba(&r)).enteros(&e.bloques, alto, recorte::grosor(e.esc))
     };
@@ -420,7 +430,7 @@ unsafe fn formar_barra(e: &mut Estado) {
     if !barra::recortada(e.modo()) && e.oculta.is_none() {
         e.bloques.clear();
         if e.iconos.is_some() {
-            cuidar_iconos(e, recorte::entera().filter(|_| !cubierta::pantalla_completa()));
+            cuidar_iconos(e, recorte::barra().filter(|_| !cubierta::pantalla_completa()));
         }
         return;
     }
@@ -457,7 +467,7 @@ unsafe fn formar_barra(e: &mut Estado) {
     recorte::aplicar(h, &r, modo, &bloques, e.esc, asoma);
     e.bloques.clone_from(&bloques);
     if let Some(f) = e.filo.as_mut() {
-        let caja = recorte::caja(modo, r.bottom - r.top, e.esc, recorte::arriba(&r));
+        let caja = recorte::caja(modo, recorte::medidas(&r).1, e.esc, recorte::arriba(&r));
         let subio = f.poner(h, &r, filo::Trazo { caja, bloques, grosor: recorte::grosor(e.esc), nivel: e.cfg.traslucida, tinte: tema::color_barra(), oscura: tema::barra_oscura() }, asoma);
         if let Some(n) = e.iconos.as_ref().filter(|_| subio) {
             n.encima(h);
@@ -490,7 +500,8 @@ unsafe fn colocar_isla(e: &mut Estado) {
         }
     }
     let Some(i) = e.isla.as_mut() else { return };
-    let franja = recorte::barra();
+    // A un lado, la barra no le quita sitio ni arriba ni abajo.
+    let franja = recorte::barra().filter(|(_, r)| !recorte::vertical(r));
     let abajo = match e.cfg.isla_lugar {
         1 => false,
         2 => true,
@@ -573,6 +584,66 @@ unsafe fn mover_barra(e: &mut Estado, lado: u8) {
     posicion::poner(lado);
 }
 
+/// La barra cambio de lado, desde Ascua o desde Windows: lo puesto para el lado anterior no vale. Se quita todo, se
+/// deja que Windows termine de moverla y se vuelve a poner; el Mirador se aparta.
+unsafe fn cambiar_de_lado(e: &mut Estado) {
+    let Some(l) = recorte::lado().filter(|l| *l != e.lado) else { return };
+    e.lado = l;
+    if let Some(f) = e.filo.as_mut() {
+        f.ocultar();
+    }
+    cuidar_iconos(e, None);
+    if e.islas.take().is_some() {
+        DeregisterShellHookWindow(e.hwnd);
+        KillTimer(e.hwnd, RELOJ_ISLAS);
+    }
+    (e.filo, e.iconos, e.oculta) = (None, None, None);
+    e.bloques.clear();
+    recorte::restaurar();
+    e.mudanza = GetTickCount64() + 1200;
+    // Windows tarda en recolocar los botones: se vuelven a leer unas cuantas veces.
+    e.rafaga = RAFAGA * 2;
+    SetTimer(e.hwnd, RELOJ_ISLAS, RAFAGA_MS * 4, null_mut());
+    colocar_panel(e);
+}
+
+/// La lista de iconos del escritorio, si se ven. Con un fondo animado cuelga de una ventana WorkerW.
+unsafe fn lista_de_iconos() -> Option<HWND> {
+    let (vista, lista) = (w("SHELLDLL_DefView"), w("SysListView32"));
+    let buscar = |padre: HWND| FindWindowExW(padre, null_mut(), vista.as_ptr(), std::ptr::null());
+    let mut v = buscar(FindWindowW(w("Progman").as_ptr(), std::ptr::null()));
+    let (obrero, mut h) = (w("WorkerW"), null_mut());
+    for _ in 0..64 {
+        if !v.is_null() {
+            break;
+        }
+        h = FindWindowExW(null_mut(), h, obrero.as_ptr(), std::ptr::null());
+        if h.is_null() {
+            break;
+        }
+        v = buscar(h);
+    }
+    let l = if v.is_null() { v } else { FindWindowExW(v, null_mut(), lista.as_ptr(), std::ptr::null()) };
+    (!l.is_null() && IsWindowVisible(l) != 0).then_some(l)
+}
+
+/// Pide de vez en cuando donde estan los iconos; si algo cambio llega `MSG_ESCRITORIO`.
+unsafe fn mirar_iconos(e: &mut Estado) {
+    let ahora = GetTickCount64();
+    if ahora < e.iconos_ms {
+        return;
+    }
+    e.iconos_ms = ahora + ICONOS_MS;
+    match lista_de_iconos() {
+        Some(l) => e.escritorio.get_or_insert_with(|| uia::Vigia::nuevo(e.hwnd, MSG_ESCRITORIO, uia::ELEMENTO)).pedir(l),
+        None => {
+            if e.escritorio.take().is_some() {
+                colocar_panel(e); // se ocultaron los iconos: vuelve a su sitio
+            }
+        }
+    }
+}
+
 /// Mide y dibuja el panel; presenta solo si algo visible cambio.
 unsafe fn dibujar_panel(e: &mut Estado) {
     let m = e.lector.muestrear(e.cfg.secciones());
@@ -652,8 +723,8 @@ unsafe fn tick() {
             v.clave = None;
         }
     }
+    cambiar_de_lado(e);
     if ahora >= e.mudanza {
-        e.vertical = recorte::lado().map_or(e.vertical, |l| l >= posicion::IZQUIERDA);
         barra::aplicar(e.modo());
         barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
         ajustar_islas(e);
@@ -722,6 +793,7 @@ unsafe fn tick() {
         SetTimer(e.hwnd, 1, TIC_NORMAL, null_mut());
         return;
     }
+    mirar_iconos(e);
     dibujar_panel(e);
     colocar_barra(e);
     // Mantener la ventana al fondo (por debajo de las demas, sin tomar el foco).
@@ -841,7 +913,7 @@ unsafe fn posicion(h: HWND) -> (i32, i32) {
 
 /// true si la barra de tareas esta en el borde inferior (o no se encuentra: es lo normal en Windows).
 unsafe fn barra_abajo() -> bool {
-    recorte::barra().map_or(true, |(_, r)| !recorte::arriba(&r))
+    recorte::barra().map_or(true, |(_, r)| recorte::vertical(&r) || !recorte::arriba(&r))
 }
 
 unsafe fn pintar_gui(e: &mut Estado, gestion: bool) {
@@ -888,10 +960,11 @@ unsafe fn area_trabajo() -> RECT {
 unsafe fn area_libre(e: &Estado) -> RECT {
     let mut a = area_trabajo();
     if let Some((_, r)) = recorte::barra().filter(|_| e.oculta.is_some()) {
-        if recorte::arriba(&r) {
-            a.top = a.top.max(r.bottom);
-        } else {
-            a.bottom = a.bottom.min(r.top);
+        match (recorte::vertical(&r), recorte::arriba(&r)) {
+            (false, true) => a.top = a.top.max(r.bottom),
+            (false, false) => a.bottom = a.bottom.min(r.top),
+            (true, true) => a.left = a.left.max(r.right),
+            (true, false) => a.right = a.right.min(r.left),
         }
     }
     a
@@ -1589,13 +1662,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         WM_TIMER if wp == RELOJ_ICONOS => {
             if let Some(e) = estado() {
-                let visible = recorte::entera().filter(|_| e.oculta.as_ref().map_or(true, |o| o.asoma() >= 1.0));
+                let visible = recorte::barra().filter(|_| e.oculta.as_ref().map_or(true, |o| o.asoma() >= 1.0));
                 cuidar_iconos(e, visible);
             }
             0
         }
         MSG_ICONOS => {
-            if let Some((n, (h, _))) = estado().and_then(|e| e.iconos.as_mut()).filter(|n| n.ritmo > 0).zip(recorte::entera()) {
+            if let Some((n, (h, _))) = estado().and_then(|e| e.iconos.as_mut()).filter(|n| n.ritmo > 0).zip(recorte::barra()) {
                 n.presentar(h);
             }
             0
@@ -1646,6 +1719,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         WM_TIMER => {
             tick();
+            0
+        }
+        MSG_ESCRITORIO => {
+            if let Some(e) = estado() {
+                colocar_panel(e);
+            }
             0
         }
         MSG_ISLAS => {
@@ -1738,6 +1817,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             if let Some(e) = estado() {
                 UnhookWinEvent(e.gancho);
                 e.islas = None;
+                e.escritorio = None;
                 e.filo = None;
                 e.iconos = None;
                 e.oculta = None;
@@ -2111,7 +2191,7 @@ fn main() {
         tema::elegir(cfg.tema);
         tema::refrescar();
         let (discos, bateria) = (datos::discos().len().max(1), datos::bateria().is_some());
-        let (forma, esc_panel, pos) = medidas(&cfg, discos, bateria, escala);
+        let (forma, esc_panel, pos) = medidas(&cfg, discos, bateria, escala, &[]);
         let pintor = ui::Pintor::nuevo(esc_panel, forma);
         let rect = RECT { left: pos.x, top: pos.y, right: pos.x + pintor.ancho, bottom: pos.y + pintor.alto };
         let hwnd = CreateWindowExW(
@@ -2173,7 +2253,9 @@ fn main() {
             flyout: None,
             gestion: None,
             islas: None,
-            vertical: recorte::lado().map_or(false, |l| l >= posicion::IZQUIERDA),
+            escritorio: None,
+            iconos_ms: 0,
+            lado: recorte::lado().unwrap_or(posicion::ABAJO),
             mudanza: 0,
             bloques: Vec::new(),
             // EVENT_SYSTEM_FOREGROUND, fuera de contexto (sin inyectar) y sin los avisos de Ascua.

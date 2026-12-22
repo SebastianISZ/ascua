@@ -27,7 +27,7 @@ Solo usa internet para el clima y el traductor, que vienen apagados. El clima en
 REQUISITOS Y LÍMITES
 - Windows 11 de 64 bits. Se instala también en Windows 10 (versión 2004 o posterior), pero ahí no se ha probado.
 - La temperatura del procesador desde la placa solo funciona en placas ASUS con chip NCT6798D. En las demás no se ofrece. Solo lee: nunca cambia nada.
-- Los estilos de la barra y Ocultar actúan sobre la barra del monitor principal. Con la barra a un lado, los bloques y Ocultar esperan a que vuelva arriba o abajo.
+- Los estilos de la barra y Ocultar actúan sobre la barra del monitor principal, en cualquiera de sus cuatro lados. En algunas versiones de prueba de Windows, al devolver la barra de un lado a arriba o abajo los botones quedan apilados en el centro hasta reiniciar el Explorador; no depende de Ascua.
 - Los recordatorios suenan con Ascua abierta. Si estaba cerrada a esa hora, avisa al abrirla.
 - Mover el Mirador a otro monitor y la lectura de la batería están hechos, pero no se han probado en equipos reales.
 - Un lector de pantalla puede usar las ventanas y el mezclador, pero no lee las cifras del panel del escritorio.
@@ -64,7 +64,7 @@ It only uses the internet for the weather and the translator, both off by defaul
 REQUIREMENTS AND LIMITS
 - 64-bit Windows 11. It also installs on Windows 10 (version 2004 or later), but it has not been tested there.
 - Processor temperature from the motherboard only works on ASUS boards with the NCT6798D chip. On others it is not offered. It only reads: it never changes anything.
-- Taskbar styles and Hide act on the taskbar of the main monitor. With the taskbar on a side, blocks and Hide wait until it is back at the top or bottom.
+- Taskbar styles and Hide act on the taskbar of the main monitor, on any of its four sides. On some preview builds of Windows, moving the taskbar from a side back to the top or bottom leaves its buttons stacked in the middle until Explorer restarts; Ascua is not the cause.
 - Reminders need Ascua open. If it was closed at that time, it tells you when it opens.
 - Moving the Dashboard to another monitor and the battery reading are in place, but have not been tested on real hardware.
 - A screen reader can use the windows and the mixer, but it does not read the figures on the desktop panel.
@@ -101,7 +101,7 @@ Só usa internet para o clima e o tradutor, que vêm desligados. O clima envia a
 REQUISITOS E LIMITES
 - Windows 11 de 64 bits. Também instala no Windows 10 (versão 2004 ou posterior), mas não foi testado nele.
 - A temperatura do processador pela placa-mãe só funciona em placas ASUS com o chip NCT6798D. Nas demais não é oferecida. Só lê: nunca muda nada.
-- Os estilos da barra e Ocultar atuam na barra do monitor principal. Com a barra de lado, os blocos e Ocultar esperam ela voltar para cima ou para baixo.
+- Os estilos da barra e Ocultar atuam na barra do monitor principal, em qualquer um dos quatro lados. Em algumas versões de teste do Windows, ao levar a barra de um lado de volta para cima ou para baixo, os botões ficam empilhados no centro até reiniciar o Explorador; não depende do Ascua.
 - Os lembretes tocam com o Ascua aberto. Se estava fechado nessa hora, avisa ao abrir.
 - Mover o Painel para outro monitor e a leitura da bateria estão prontos, mas não foram testados em equipamentos reais.
 - Um leitor de tela pode usar as janelas e o mixer, mas não lê os números do painel da área de trabalho.

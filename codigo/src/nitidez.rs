@@ -66,7 +66,13 @@ impl Nitidez {
                 if antes.0.as_ref() == Some(&p) && antes.1 == px {
                     continue; // nada se movio en la barra
                 }
-                let nueva = Capa { sitio: p.sitio, px: separar(px, ancho, &p.zonas) };
+                // A un lado se trabaja con la imagen girada: el fondo se mira a lo ancho de la barra, igual que tumbada.
+                let listo = if alto > ancho {
+                    girar(&separar(&girar(px, ancho), alto, &p.zonas), alto)
+                } else {
+                    separar(px, ancho, &p.zonas)
+                };
+                let nueva = Capa { sitio: p.sitio, px: listo };
                 antes.1.clear();
                 antes.1.extend_from_slice(px);
                 antes.0 = Some(p);
@@ -161,7 +167,7 @@ struct Foto {
 
 impl Foto {
     unsafe fn nueva(ancho: i32, alto: i32) -> Option<Foto> {
-        if !(1..=16_384).contains(&ancho) || !(1..=512).contains(&alto) {
+        if !(1..=16_384).contains(&ancho.max(alto)) || !(1..=512).contains(&ancho.min(alto)) {
             return None;
         }
         let dc = CreateCompatibleDC(null_mut());
@@ -190,6 +196,19 @@ impl Drop for Foto {
             DeleteDC(self.dc);
         }
     }
+}
+
+/// Cambia filas por columnas en una imagen de `ancho` px.
+pub fn girar(px: &[u32], ancho: i32) -> Vec<u32> {
+    let an = ancho.max(1) as usize;
+    let al = px.len() / an;
+    let mut v = vec![0u32; an * al];
+    for y in 0..al {
+        for x in 0..an {
+            v[x * al + y] = px[y * an + x];
+        }
+    }
+    v
 }
 
 /// Cuanto se aparta un pixel del fondo.
@@ -302,6 +321,14 @@ mod pruebas {
             assert_eq!(v[y * 200 + x], 0, "{x},{y}");
         }
         assert_eq!((v[8 * 200 + 70] >> 24, v[8], v[3 * 200 + 70]), (255, 0, 0));
+    }
+
+    #[test]
+    fn girar_dos_veces_deja_la_imagen_igual() {
+        let px: Vec<u32> = (0..12).collect();
+        assert_eq!(girar(&px, 4), [0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11]);
+        assert_eq!(girar(&girar(&px, 4), 3), px);
+        assert!(girar(&[], 4).is_empty());
     }
 
     #[test]

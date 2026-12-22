@@ -20,7 +20,9 @@ struct Variante {
 
 const P_RECTANGULO: i32 = 30001;
 const P_TIPO: i32 = 30003;
-const TIPO_BOTON: i64 = 50000;
+/// Tipos de control que se buscan: los botones de la barra y los elementos de una lista (los iconos del escritorio).
+pub const BOTON: i64 = 50000;
+pub const ELEMENTO: i64 = 50007;
 const DESCENDIENTES: i32 = 4;
 
 struct Uia {
@@ -31,7 +33,7 @@ struct Uia {
 }
 
 impl Uia {
-    unsafe fn nueva() -> Option<Uia> {
+    unsafe fn nueva(tipo: i64) -> Option<Uia> {
         let raiz = crear(&CLSID_UIA, &IID_UIA, 1)?;
         let mut p: Obj = std::ptr::null_mut();
         let f: unsafe extern "system" fn(Obj, *mut Obj) -> i32 = std::mem::transmute(metodo(raiz.0, 20)); // CreateCacheRequest
@@ -41,14 +43,14 @@ impl Uia {
             return None;
         }
         p = std::ptr::null_mut();
-        let v = Variante { vt: 3, res: [0; 3], valor: TIPO_BOTON, extra: 0 };
+        let v = Variante { vt: 3, res: [0; 3], valor: tipo, extra: 0 };
         let f: unsafe extern "system" fn(Obj, i32, *const Variante, *mut Obj) -> i32 = std::mem::transmute(metodo(raiz.0, 23)); // CreatePropertyCondition
         let botones = obj(f(raiz.0, P_TIPO, &v, &mut p), p)?;
         Some(Uia { cache, botones, raiz })
     }
 
-    /// Extremos izquierdo y derecho (pixeles de pantalla) de cada boton de la ventana `h`.
-    unsafe fn leer(&self, h: HWND) -> Option<Vec<(i32, i32)>> {
+    /// Rectangulo (pixeles de pantalla) de cada control de la ventana `h`.
+    unsafe fn leer(&self, h: HWND) -> Option<Vec<RECT>> {
         let mut p: Obj = std::ptr::null_mut();
         let f: unsafe extern "system" fn(Obj, HWND, *mut Obj) -> i32 = std::mem::transmute(metodo(self.raiz.0, 6)); // ElementFromHandle
         let barra = obj(f(self.raiz.0, h, &mut p), p)?;
@@ -68,16 +70,16 @@ impl Uia {
             let mut r = RECT::default();
             let f: unsafe extern "system" fn(Obj, *mut RECT) -> i32 = std::mem::transmute(metodo(e.0, 75)); // get_CachedBoundingRectangle
             if f(e.0, &mut r) >= 0 && r.right > r.left && r.bottom > r.top {
-                v.push((r.left, r.right));
+                v.push(r);
             }
         }
         Some(v)
     }
 }
 
-pub type Lectura = Option<Vec<(i32, i32)>>;
+pub type Lectura = Option<Vec<RECT>>;
 
-/// Hilo que lee la barra cuando se le pide y avisa a la ventana `avisar` con el mensaje `msg` si algo cambio.
+/// Hilo que lee una ventana (la barra, el escritorio) cuando se le pide y avisa a la ventana `avisar` con el mensaje `msg` si algo cambio.
 /// Al soltarlo, el hilo termina solo (no se espera por el).
 pub struct Vigia {
     tx: Sender<usize>,
@@ -85,7 +87,7 @@ pub struct Vigia {
 }
 
 impl Vigia {
-    pub fn nuevo(avisar: HWND, msg: u32) -> Vigia {
+    pub fn nuevo(avisar: HWND, msg: u32, tipo: i64) -> Vigia {
         let (tx, rx) = channel::<usize>();
         let datos: Arc<Mutex<Lectura>> = Arc::new(Mutex::new(None));
         let (salida, avisar) = (datos.clone(), avisar as usize);
@@ -94,7 +96,7 @@ impl Vigia {
                 return;
             }
             {
-                let uia = Uia::nueva();
+                let uia = Uia::nueva(tipo);
                 while let Ok(mut h) = rx.recv() {
                     while let Ok(otro) = rx.try_recv() {
                         h = otro; // varias peticiones juntas: basta con una lectura
@@ -128,17 +130,29 @@ impl Vigia {
 mod pruebas {
     use super::*;
 
+    /// Los iconos del escritorio como los ve el Mirador: `cargo test --release -- --ignored --nocapture iconos_del_escritorio`
+    #[test]
+    #[ignore = "lee el escritorio real"]
+    fn iconos_del_escritorio() {
+        unsafe {
+            assert!(CoInitializeEx(std::ptr::null_mut(), 0) >= 0);
+            let l = crate::lista_de_iconos().expect("lista");
+            let todo = Uia::nueva(ELEMENTO).and_then(|u| u.leer(l));
+            println!("iconos: {todo:?}");
+        }
+    }
+
     /// Diagnostico con la barra real: `cargo test --release -- --ignored --nocapture botones`
     #[test]
     #[ignore]
     fn botones_de_la_barra_real() {
         unsafe {
             assert!(CoInitializeEx(std::ptr::null_mut(), 0) >= 0);
-            let u = Uia::nueva().expect("UI Automation");
+            let u = Uia::nueva(BOTON).expect("UI Automation");
             let h = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
             let v = u.leer(h).expect("lectura");
             println!("{} botones: {v:?}", v.len());
-            assert!(!v.is_empty() && v.iter().all(|b| b.0 < b.1));
+            assert!(!v.is_empty() && v.iter().all(|b| b.left < b.right));
             let t = std::time::Instant::now();
             (0..20).for_each(|_| drop(u.leer(h)));
             println!("media por lectura: {:.2} ms", t.elapsed().as_secs_f64() * 50.0);

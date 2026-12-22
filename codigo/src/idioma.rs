@@ -353,7 +353,6 @@ const TEXTOS: &[(&str, &str, &str)] = &[
     ("Elige cómo se ve, dónde va y si se esconde", "Choose how it looks, where it goes and whether it hides", "Escolha a aparência, o lugar e se ela se esconde"),
     ("Posición de la barra", "Taskbar position", "Posição da barra"),
     ("Tu versión de Windows no deja moverla.", "Your version of Windows does not let it move.", "Sua versão do Windows não permite movê-la."),
-    ("Con la barra a un lado, los bloques y el modo oculto esperan a que vuelva.", "With the taskbar on a side, blocks and hiding wait until it is back.", "Com a barra de lado, os blocos e o modo oculto esperam ela voltar."),
     ("Sonido y micrófono", "Sound and microphone", "Som e microfone"),
     ("Volumen de cada aplicación y quién te escucha", "Volume of each app and who is listening", "Volume de cada aplicativo e quem escuta você"),
     ("Micrófono junto al reloj", "Microphone next to the clock", "Microfone ao lado do relógio"),

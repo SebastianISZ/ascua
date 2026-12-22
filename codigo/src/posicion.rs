@@ -104,6 +104,20 @@ pub fn poner(lado: u8) {
 mod pruebas {
     use super::*;
 
+    /// Lleva la barra al lado `ASCUA_LADO` (0 a 3) como lo haria Configuracion, para probar a Ascua con ella en cada lado.
+    #[test]
+    #[ignore = "mueve la barra de verdad"]
+    fn mover_real() {
+        let Some(lado) = std::env::var("ASCUA_LADO").ok().and_then(|v| v.parse::<u8>().ok()).filter(|l| *l <= DERECHA) else { return };
+        unsafe {
+            let _fin = Fin::libre();
+            let a = ajuste().expect("este Windows no deja mover la barra");
+            assert!(escribir(&a, lado));
+            std::thread::sleep(Duration::from_millis(1500));
+            println!("lado: {:?}", crate::recorte::lado());
+        }
+    }
+
     /// Solo lee; con `ASCUA_ESCRIBIR=1` escribe ademas el mismo valor que ya tiene: `cargo test --release -- --ignored --nocapture posicion_real`
     #[test]
     #[ignore = "depende de la version de Windows"]

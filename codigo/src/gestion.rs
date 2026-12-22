@@ -424,7 +424,6 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
     let base = if osc { rgb(32, 30, 28) } else { rgb(243, 240, 236) };
     let (cr, cg, cb) = color_barra();
     if lado >= crate::posicion::IZQUIERDA {
-        // A un lado de la pantalla la barra no se parte en bloques.
         let der = lado == crate::posicion::DERECHA;
         let bx = if der { x + w - bh } else { x };
         let (c, o) = match modo {
@@ -433,8 +432,20 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
             crate::barra::SOLIDO => (rgb(cr, cg, cb), op),
             _ => (base, op),
         };
-        l.rrect(bx, y, bh, h, r.min(bh / 2.0), c, o);
-        l.rrect(if der { bx } else { bx + bh / 2.0 }, y, bh / 2.0, h, 0.0, c, o);
+        if crate::barra::recortada(modo) {
+            // Los mismos bloques, uno encima de otro.
+            let aire = (bh * 0.12).max(1.0);
+            let una = [(y + aire, h - 2.0 * aire)];
+            let tres = [(y + aire, h * 0.18), (y + h * 0.31, h * 0.38), (y + h * 0.76, h * 0.24 - aire)];
+            let ancho = bh - 2.0 * aire;
+            let redondo = if modo == crate::barra::PILDORAS { ancho / 2.0 } else { ancho / 4.0 };
+            for &(by, al) in if modo == crate::barra::FLOTANTE { &una[..] } else { &tres[..] } {
+                l.rrect(bx + aire, by, ancho, al, redondo, base, op);
+            }
+        } else {
+            l.rrect(bx, y, bh, h, r.min(bh / 2.0), c, o);
+            l.rrect(if der { bx } else { bx + bh / 2.0 }, y, bh / 2.0, h, 0.0, c, o);
+        }
         let (n, d) = (3, h / 4.0);
         for i in 0..n {
             let t = t.min(d * 0.7);
@@ -798,9 +809,7 @@ fn pagina_barra(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto,
     l.texto(CX, 451.0, "Transparencia", F_SEMI14, TEXTO(), false);
     fila(l, z, hover, (446.0, 444.0, 114.0, 34.0, 123.0), &NOMBRES_TRASLUCIDA, cfg.traslucida, Accion::Traslucida);
     opcion(l, z, hover, (CX, 488.0, CW), 1, "Ocultar mientras no se usa", "Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", cfg.ocultar, None, Some(Accion::Ocultar));
-    let vertical = ctx.lado >= crate::posicion::IZQUIERDA && (cfg.ocultar || crate::barra::recortada(cfg.barra));
-    let nota = if vertical { "Con la barra a un lado, los bloques y el modo oculto esperan a que vuelva." } else { "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad." };
-    l.texto(CX, 568.0, nota, F_REG12, if vertical { ACENTO_TXT() } else { SEC() }, false);
+    l.texto(CX, 568.0, "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad.", F_REG12, SEC(), false);
 }
 
 /// Lados de la pantalla, en el orden de `posicion.rs`.

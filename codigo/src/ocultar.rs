@@ -3,7 +3,7 @@
 //! y Windows avisa cuando se abre Inicio o la configuracion rapida. Solo mientras asoma se mira si ya se puede guardar.
 
 use crate::com::{Guid, Obj};
-use crate::recorte::arriba;
+use crate::recorte::{arriba, tumbar, vertical};
 use crate::win::*;
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -44,6 +44,8 @@ pub unsafe fn abre_la_barra(h: HWND) -> bool {
 /// Sobre la barra. Partida en bloques, los huecos no cuentan: ahi se ve y se usa la ventana de detras (las pestanas o la
 /// direccion de un navegador), y la barra se quedaba encima mientras el raton siguiera en ellas.
 fn en_barra(p: &POINT, r: &RECT, bloques: &[(i32, i32)]) -> bool {
+    let de_pie = vertical(r);
+    let (p, r) = (if de_pie { POINT { x: p.y, y: p.x } } else { POINT { x: p.x, y: p.y } }, tumbar(*r, de_pie));
     let x = p.x - r.left;
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom && (bloques.is_empty() || bloques.iter().any(|b| x >= b.0 - AIRE && x < b.1 + AIRE))
 }
@@ -60,7 +62,7 @@ unsafe fn flotante(h: HWND, barra: HWND, r: &RECT) -> bool {
         return false; // Inicio cerrado puede seguir figurando como ventana activa
     }
     // Los menus de los iconos junto al reloj son de cada programa: cuentan si salen pegados a la barra.
-    i < 2 || suyo == de_barra || (v.top <= r.bottom + 24 && v.bottom >= r.top - 24)
+    i < 2 || suyo == de_barra || (v.top <= r.bottom + 24 && v.bottom >= r.top - 24 && v.left <= r.right + 24 && v.right >= r.left - 24)
 }
 
 /// Receptor de archivos arrastrados: no acepta nada, solo cuenta como si el raton hubiera llegado al borde (al arrastrar,
@@ -101,7 +103,7 @@ unsafe extern "system" fn d_salir(_: Obj) -> i32 {
 pub struct Ocultar {
     destino: Option<Box<Destino>>,
     zona: HWND,
-    puesta: Option<(i32, i32, i32)>,
+    puesta: Option<(i32, i32, i32, i32)>,
     paso: u8,
     pub asomada: bool,
     /// El raton toco el borde y corre la espera.
@@ -187,19 +189,27 @@ impl Ocultar {
     }
 
     fn borde(&self, p: &POINT, r: &RECT) -> bool {
-        if arriba(r) { p.y <= r.top } else { p.y >= r.bottom - 1 }
+        match (vertical(r), arriba(r)) {
+            (false, true) => p.y <= r.top,
+            (false, false) => p.y >= r.bottom - 1,
+            (true, true) => p.x <= r.left,
+            (true, false) => p.x >= r.right - 1,
+        }
     }
 
     /// La zona sensible solo existe con la barra guardada y sin una aplicacion a pantalla completa delante.
     pub unsafe fn colocar_zona(&mut self, r: &RECT, tapada: bool) {
-        let lugar = (!self.asomada && !tapada).then_some((r.left, if arriba(r) { r.top } else { r.bottom - 1 }, r.right - r.left));
+        let lugar = (!self.asomada && !tapada).then(|| match (vertical(r), arriba(r)) {
+            (false, a) => (r.left, if a { r.top } else { r.bottom - 1 }, r.right - r.left, 1),
+            (true, a) => (if a { r.left } else { r.right - 1 }, r.top, 1, r.bottom - r.top),
+        });
         if lugar == self.puesta {
             return;
         }
         self.puesta = lugar;
         match lugar {
-            Some((x, y, ancho)) => {
-                SetWindowPos(self.zona, -1isize as HWND, x, y, ancho, 1, SWP_NOACTIVATE);
+            Some((x, y, ancho, alto)) => {
+                SetWindowPos(self.zona, -1isize as HWND, x, y, ancho, alto, SWP_NOACTIVATE);
                 ShowWindow(self.zona, SW_SHOWNOACTIVATE);
             }
             None => {
@@ -278,6 +288,15 @@ mod pruebas {
         let p = |x, y| en_barra(&POINT { x, y }, &r, &bloques);
         assert!(p(100, 20) && p(170, 20) && p(1000, 0) && !p(335, 20) && !p(1300, 20) && !p(1000, 48));
         assert!(en_barra(&POINT { x: 400, y: 20 }, &r, &[]) && !en_barra(&POINT { x: 400, y: 48 }, &r, &[])); // entera
+    }
+
+    #[test]
+    fn a_un_lado_el_borde_y_los_huecos_son_los_suyos() {
+        let (izq, der, bloques) = (RECT { left: 0, top: 0, right: 48, bottom: 1080 }, RECT { left: 1872, top: 0, right: 1920, bottom: 1080 }, [(400, 700)]);
+        let o = prueba();
+        assert!(o.borde(&POINT { x: 0, y: 500 }, &izq) && !o.borde(&POINT { x: 1, y: 500 }, &izq));
+        assert!(o.borde(&POINT { x: 1919, y: 500 }, &der) && !o.borde(&POINT { x: 1900, y: 500 }, &der));
+        assert!(en_barra(&POINT { x: 20, y: 500 }, &izq, &bloques) && !en_barra(&POINT { x: 20, y: 100 }, &izq, &bloques) && !en_barra(&POINT { x: 60, y: 500 }, &izq, &bloques));
     }
 
     #[test]

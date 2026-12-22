@@ -2,7 +2,7 @@
 //! Sin borde ni ventanas encima.
 //! Regla de seguridad: sin una lectura valida de los botones no hay bloques y la barra se ve entera; ninguno queda fuera.
 
-use crate::recorte::RADIO;
+use crate::recorte::{medidas, tumbar, vertical, RADIO};
 use crate::uia::Vigia;
 use crate::win::*;
 use std::ptr::null_mut;
@@ -21,6 +21,11 @@ fn agrupar(botones: &[(i32, i32)], ancho: i32, s: f64, borde: f64) -> Vec<(i32, 
     let px = |v: f64| (v * s).round() as i32;
     let mut b: Vec<(i32, i32)> = botones.iter().map(|b| (b.0.max(0), b.1.min(ancho))).filter(|b| b.1 > b.0).collect();
     b.sort_unstable();
+    // Todos en el mismo sitio a lo largo: Windows aun esta recolocando la barra, o la dejo apilada al cambiarla de lado.
+    // Recortar por ahi dejaria un trozo suelto en el centro: se ve entera.
+    if b.len() > 1 && b.iter().all(|x| x.0 == b[0].0) {
+        return Vec::new();
+    }
     let mut g: Vec<(i32, i32)> = Vec::new();
     for (x0, x1) in b {
         match g.last_mut() {
@@ -38,7 +43,7 @@ fn agrupar(botones: &[(i32, i32)], ancho: i32, s: f64, borde: f64) -> Vec<(i32, 
 /// La barra como una sola pieza separada de los bordes. No depende de los botones.
 pub fn entera(r: &RECT, s: f64) -> Vec<(i32, i32)> {
     let m = (MARGEN * s).round() as i32;
-    vec![(m, r.right - r.left - m)]
+    vec![(m, medidas(r).0 - m)]
 }
 
 pub struct Islas {
@@ -50,7 +55,7 @@ pub struct Islas {
 impl Islas {
     /// `principal`: ventana que recibe `msg` cuando cambian los botones.
     pub fn nueva(principal: HWND, msg: u32) -> Islas {
-        Islas { vigia: Vigia::nuevo(principal, msg), prox: 0, reloj: (0, 0) }
+        Islas { vigia: Vigia::nuevo(principal, msg, crate::uia::BOTON), prox: 0, reloj: (0, 0) }
     }
 
     /// Pide una lectura nueva de los botones; al llegar, si algo cambio, avisa a la ventana principal.
@@ -62,11 +67,15 @@ impl Islas {
 
     /// Bloques vigentes. Con la barra oculta no se lee nada: ya se leera al asomar.
     pub unsafe fn bloques(&mut self, h: HWND, r: &RECT, s: f64, modo: u8, oculta: bool) -> Vec<(i32, i32)> {
+        let de_pie = vertical(r);
         if !oculta {
             // La zona del reloj es una ventana normal: su ancho se mira gratis en cada tic (iconos nuevos en la bandeja).
             let mut z = RECT::default();
             let reloj = FindWindowExW(h, null_mut(), w("TrayNotifyWnd").as_ptr(), std::ptr::null());
-            let movido = !reloj.is_null() && GetWindowRect(reloj, &mut z) != 0 && (z.left, z.right) != self.reloj;
+            let movido = !reloj.is_null() && GetWindowRect(reloj, &mut z) != 0 && {
+                z = tumbar(z, de_pie);
+                (z.left, z.right) != self.reloj
+            };
             let ahora = GetTickCount64();
             if movido || ahora >= self.prox {
                 if movido {
@@ -76,8 +85,9 @@ impl Islas {
                 self.vigia.pedir(h);
             }
         }
-        let botones: Vec<(i32, i32)> = self.vigia.lectura().unwrap_or_default().iter().map(|b| (b.0 - r.left, b.1 - r.left)).collect();
-        agrupar(&botones, r.right - r.left, s, if modo == crate::barra::PILDORAS { PUNTA } else { LADO })
+        let desde = tumbar(*r, de_pie).left;
+        let botones: Vec<(i32, i32)> = self.vigia.lectura().unwrap_or_default().iter().map(|b| tumbar(*b, de_pie)).map(|b| (b.left - desde, b.right - desde)).collect();
+        agrupar(&botones, medidas(r).0, s, if modo == crate::barra::PILDORAS { PUNTA } else { LADO })
     }
 }
 
@@ -110,6 +120,13 @@ mod pruebas {
             }
             assert!(g.windows(2).all(|p| p[0].1 < p[1].0), "bloques solapados con {abiertos} programas");
         }
+    }
+
+    /// Lectura real de la barra al volver abajo desde un lado: los cuatro botones apilados en el centro.
+    #[test]
+    fn una_barra_a_medio_colocar_no_se_recorta() {
+        assert!(agrupar(&[(936, 984); 4], 1920, 1.0, LADO).is_empty());
+        assert_eq!(agrupar(&[(936, 984)], 1920, 1.0, LADO), vec![(931, 989)]);
     }
 
     #[test]

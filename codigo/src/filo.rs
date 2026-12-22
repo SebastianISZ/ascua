@@ -185,6 +185,10 @@ impl Filo {
 
     unsafe fn dibujar(&self, s: Sitio, t: &Trazo, colores: &[u32]) -> bool {
         let (ancho, alto) = (s.2 - s.0, s.3 - s.1);
+        // Los bloques vienen a lo largo y a lo ancho de la barra; a un lado, lo largo es el alto de la pantalla.
+        let de_pie = alto > ancho;
+        let (largo, grueso) = if de_pie { (alto, ancho) } else { (ancho, alto) };
+        let en = |x: i32, y: i32| (if de_pie { x * ancho + y } else { y * ancho + x }) as usize;
         let dc = CreateCompatibleDC(null_mut());
         let (bmp, bits) = lienzo(dc, ancho, alto);
         let mut bien = false;
@@ -198,22 +202,24 @@ impl Filo {
             let tinte = t.tinte.0 << 16 | t.tinte.1 << 8 | t.tinte.2;
             if t.nivel > 0 {
                 // La placa: el tono del fondo de pantalla, justo hasta donde empieza la linea.
-                for z in t.caja.enteros(&t.bloques, alto, t.grosor) {
+                for z in t.caja.enteros(&t.bloques, grueso, t.grosor) {
                     for y in z.top..z.bottom {
                         let placa = tinta(brillo(tinte, t.caja.luz(y)), p, 0, 0.0);
-                        px[(y * ancho + z.left.clamp(0, ancho)) as usize..(y * ancho + z.right.clamp(0, ancho)) as usize].fill(placa);
+                        for x in z.left.clamp(0, largo)..z.right.clamp(0, largo) {
+                            px[en(x, y)] = placa;
+                        }
                     }
                 }
             }
             for (i, b) in t.bloques.iter().enumerate() {
-                for (x, y, c, l) in t.caja.contorno(*b, alto, t.grosor) {
-                    if (0..ancho).contains(&x) {
+                for (x, y, c, l) in t.caja.contorno(*b, grueso, t.grosor) {
+                    if (0..largo).contains(&x) {
                         let barra = mezcla(colores[i * 2], colores[i * 2 + 1], (x - b.0) as f64 / (b.1 - b.0).max(1) as f64);
                         // Sobre barra clara la linea es negra: se marca abajo, como una sombra.
                         let luz = t.caja.luz(y);
                         let fuerza = fuerza * (1.0 + LUZ * (2.0 * luz - 1.0) * if t.oscura { 1.0 } else { -1.0 });
                         let tinte = if t.nivel > 0 { brillo(tinte, luz) } else { tinte };
-                        px[(y * ancho + x) as usize] = tinta(mezcla(tinte, barra, a / total), c * total, linea, l * fuerza);
+                        px[en(x, y)] = tinta(mezcla(tinte, barra, a / total), c * total, linea, l * fuerza);
                     }
                 }
             }
@@ -255,15 +261,23 @@ pub unsafe fn lienzo(dc: HDC, ancho: i32, alto: i32) -> (HGDIOBJ, *mut u32) {
 
 /// Color de la barra en los dos extremos de cada bloque, a media altura: junto al borde nunca hay iconos.
 unsafe fn colores(r: &RECT, t: &Trazo) -> Vec<u32> {
-    let (ancho, dc) = (r.right - r.left, CreateCompatibleDC(null_mut()));
-    let (bmp, bits) = lienzo(dc, ancho, FILAS);
+    let de_pie = crate::recorte::vertical(r);
+    let (ancho, dc) = (crate::recorte::medidas(r).0, CreateCompatibleDC(null_mut()));
+    // Una tira a media barra: tumbada, `FILAS` filas; de pie, `FILAS` columnas que luego se giran.
+    let (an, al, x, y) = if de_pie {
+        (FILAS, ancho, (r.left + r.right - FILAS) / 2, r.top)
+    } else {
+        (ancho, FILAS, r.left, (r.top + r.bottom - FILAS) / 2)
+    };
+    let (bmp, bits) = lienzo(dc, an, al);
     let mut v = vec![PROPIO[t.oscura as usize]; t.bloques.len() * 2];
     if !bits.is_null() {
         let antes = SelectObject(dc, bmp);
         let pantalla = GetDC(null_mut());
-        if BitBlt(dc, 0, 0, ancho, FILAS, pantalla, r.left, (r.top + r.bottom - FILAS) / 2, SRCCOPY) != 0 {
+        if BitBlt(dc, 0, 0, an, al, pantalla, x, y, SRCCOPY) != 0 {
             GdiFlush();
-            v = leer(std::slice::from_raw_parts(bits, (ancho * FILAS) as usize), ancho, t);
+            let px = std::slice::from_raw_parts(bits, (an * al) as usize);
+            v = if de_pie { leer(&crate::nitidez::girar(px, an), ancho, t) } else { leer(px, ancho, t) };
         }
         ReleaseDC(null_mut(), pantalla);
         SelectObject(dc, antes);
