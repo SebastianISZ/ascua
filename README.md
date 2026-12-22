@@ -1,0 +1,103 @@
+<div align="center">
+
+<img src="marca/ascua-256.png" alt="Ascua" width="112">
+
+# Ascua
+
+Personaliza la barra de tareas, controla el sonido y mira cómo va tu equipo. Un solo programa pequeño para Windows, sin anuncios, sin cuentas y sin internet.
+
+<b>Español</b> · <a href="docs/README.en.md">English</a> · <a href="docs/README.pt.md">Português</a>
+
+<a href="https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-Setup.exe"><img src="docs/imagenes/es/descargar.png" alt="Descargar para Windows" height="52"></a>
+
+[Versión portátil (ZIP)](https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-portable.zip) · [Todas las versiones](https://github.com/SebastianISZ/ascua/releases)
+
+</div>
+
+![Escritorio con Ascua: panel de monitoreo, barra de tareas en islas y mezclador de sonido](docs/imagenes/es/escritorio.webp)
+
+<p align="center"><sub>Ventanas reales de Ascua sobre un escritorio de muestra, con datos inventados.</sub></p>
+
+## Qué hace
+
+- **Barra de tareas.** Ocho estilos: normal, transparente, vidrio, sólido, islas, píldoras, flotante y pestañas. También puede ocultarse mientras no la usas.
+- **Mirador.** Panel en el escritorio con hora, procesador, memoria, gráfica, disco, red y los programas que más gastan.
+- **Sonido.** Mezclador junto al reloj con el volumen de cada aplicación. La rueda del ratón lo cambia y el clic central silencia.
+- **Apariencia.** Tema claro, oscuro o el de Windows, y un tono de color a tu gusto.
+- **Ahorro.** Se detiene sola cuando algo la tapa o hay un juego a pantalla completa.
+
+## Las ventanas
+
+<table>
+<tr><td width="50%" align="center"><img src="docs/imagenes/es/piezas.webp" alt="Panel, mezclador y menú del zorro" width="100%"><br><sub>Panel, mezclador y menú del zorro</sub></td><td width="50%" align="center"><img src="docs/imagenes/es/temas.webp" alt="Tema claro y oscuro" width="100%"><br><sub>Tema claro y oscuro</sub></td></tr>
+<tr><td align="center"><img src="docs/imagenes/es/general.webp" alt="Idioma, arranque y privacidad" width="100%"><br><sub>Idioma, arranque y privacidad</sub></td><td align="center"><img src="docs/imagenes/es/instalador.webp" alt="El instalador" width="100%"><br><sub>El instalador</sub></td></tr>
+</table>
+
+## Idiomas
+
+Español, inglés y portugués. Usa el idioma de Windows, y puedes cambiarlo en **General**.
+
+## Descargas
+
+| Archivo | Para qué sirve |
+| :--- | :--- |
+| [`Ascua-Setup.exe`](https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-Setup.exe) | **Instalador para Windows. Es el que necesita casi todo el mundo.** |
+| [`Ascua-portable.zip`](https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-portable.zip) | Los archivos del programa sin instalar: descomprime y abre `ascua.exe`. |
+| [`SHA256SUMS.txt`](https://github.com/SebastianISZ/ascua/releases/latest/download/SHA256SUMS.txt) | Huellas para comprobar que la descarga está intacta. |
+
+## Instalar
+
+1. Descarga [**Ascua-Setup.exe**](https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-Setup.exe) y ábrelo.
+2. Acepta la licencia, pulsa **Instalar** y da el permiso que pide Windows.
+3. Busca el zorro junto al reloj. Si no aparece, está en la flecha de iconos ocultos.
+
+> [!NOTE]
+> **Windows puede mostrar «Windows protegió su PC» o «Editor desconocido».** Pasa con los programas nuevos que no tienen un certificado comercial de pago. Si lo descargaste de esta página, pulsa **Más información** y luego **Ejecutar de todas formas**. Puedes comprobar el archivo con las huellas de `SHA256SUMS.txt`:
+>
+> `Get-FileHash .\Ascua-Setup.exe`
+
+El mismo archivo sirve para actualizar y conserva tus ajustes. Para quitarla: Configuración, Aplicaciones, Ascua, Desinstalar. ¿Prefieres no instalar nada? Usa la [versión portátil](https://github.com/SebastianISZ/ascua/releases/latest/download/Ascua-portable.zip).
+
+## Requisitos
+
+- Windows 11 de 64 bits. También se instala en Windows 10 (versión 2004 o posterior), pero ahí no se ha probado.
+- Se ha probado en un solo equipo, con procesador AMD.
+- La temperatura y el ventilador leídos de la placa solo se ofrecen en placas ASUS con el chip NCT6798D. Se activan en **Rendimiento** y Windows pide permiso.
+
+## Privacidad y seguridad
+
+- No usa internet, no envía datos y no necesita cuenta. Solo guarda tus ajustes en tu equipo.
+- No instala controladores, no modifica otros programas y solo lee los sensores: nunca escribe en ellos.
+- Escrita en Rust sin bibliotecas de terceros. El código está aquí para que cualquiera lo revise.
+
+## Hecho con
+
+| Parte | Tecnología |
+| :--- | :--- |
+| Programa, panel e instalador | **Rust** (edición 2021), sin bibliotecas externas |
+| Ventanas y dibujo | API de Windows: Win32, GDI y DWM |
+| Sonido y lecturas del equipo | Core Audio, PDH y WMI, de Windows |
+| Compilar y empaquetar | PowerShell |
+
+## Compilar el código
+
+Hace falta Windows y Rust para `x86_64-pc-windows-gnu`. Si Rust está en una carpeta propia, indícala en `ASCUA_RUST`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File codigo\construir.ps1         # compila y deja los programas en app\
+powershell -ExecutionPolicy Bypass -File distribucion\empaquetar.ps1  # arma el instalador en distribucion\build\
+cargo test --release                                                  # pruebas (dentro de codigo\)
+```
+
+| Carpeta | Contenido |
+| :--- | :--- |
+| [`codigo`](codigo) | Código en Rust, iconos y guiones para compilar |
+| [`distribucion`](distribucion) | Instalador, firma, guía de uso y licencias de terceros |
+| [`docs`](docs) | Imágenes y esta página en otros idiomas |
+| [`marca`](marca) | Logotipo |
+
+## Licencia
+
+Creada por **Ryu**. © 2026 Ryu. Todos los derechos reservados. Puedes usarla gratis y leer el código; no puedes venderla ni publicar copias. Ver [LICENSE](LICENSE) y las [licencias de terceros](distribucion/LICENCIAS-DE-TERCEROS.txt).
+
+Windows es una marca de Microsoft. Ascua no está afiliada a Microsoft, ASUS ni AMD.

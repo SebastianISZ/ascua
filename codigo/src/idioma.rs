@@ -1,0 +1,379 @@
+//! Idiomas de Ascua: español (el del codigo), ingles y portugues de Brasil.
+//! `Lienzo` y el panel pasan por `t` todo lo que escriben: un texto fijo se traduce solo con estar en la tabla. Los que
+//! llevan datos se arman con `t` en su sitio. Lo que no esta en la tabla (nombres de programas, cifras) sale tal cual.
+
+use std::cell::Cell;
+
+// El 0 es el de Windows.
+pub const ES: u8 = 1;
+pub const EN: u8 = 2;
+pub const PT: u8 = 3;
+/// Claves en `ascua.cfg`, por numero de idioma.
+pub const CLAVES: [&str; 4] = ["", "es", "en", "pt"];
+
+thread_local! {
+    // Solo dibuja el hilo de las ventanas.
+    static ACTUAL: Cell<u8> = const { Cell::new(ES) };
+    #[cfg(test)]
+    pub static VISTOS: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    #[cfg(test)]
+    pub static CAJAS: std::cell::RefCell<Vec<(f64, f64, f64, f64, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Idioma para un identificador de Windows: los que no estan se ven en ingles.
+fn de_windows(id: u16) -> u8 {
+    match id & 0x3FF {
+        0x0A => ES,
+        0x16 => PT,
+        _ => EN,
+    }
+}
+
+pub fn elegir(i: u8) {
+    ACTUAL.set(if (ES..=PT).contains(&i) { i } else { de_windows(unsafe { crate::win::GetUserDefaultUILanguage() }) });
+}
+
+pub fn actual() -> u8 {
+    ACTUAL.get()
+}
+
+pub fn t(s: &str) -> &str {
+    #[cfg(test)]
+    VISTOS.with(|v| _ = v.borrow_mut().insert(s.to_string()));
+    let i = actual();
+    if i == ES {
+        return s;
+    }
+    TEXTOS.iter().find(|f| f.0 == s).map_or(s, |f| if i == EN { f.1 } else { f.2 })
+}
+
+/// Cifra con la coma o el punto y el signo de porcentaje de cada idioma.
+pub fn cifra(s: String) -> String {
+    match actual() {
+        ES => s.replace('.', ","),
+        PT => s.replace('.', ",").replace(" %", "%"),
+        _ => s.replace(" %", "%"),
+    }
+}
+
+/// Parte de un documento con los tres idiomas, uno detras de otro y separados por `=====[ idioma ]=====`.
+#[allow(dead_code)] // solo el instalador
+pub fn seccion(doc: &str) -> String {
+    let partes: Vec<&str> = doc.split("\n=====[ ").collect();
+    let p = partes.get(actual() as usize - 1).or(partes.first()).copied().unwrap_or("");
+    let p = p.split_once("]=====").map_or(p, |x| x.1);
+    p.trim_start_matches('\u{feff}').trim().to_string()
+}
+
+#[rustfmt::skip]
+const TEXTOS: &[(&str, &str, &str)] = &[
+    // Ventana de gestion y desplegable
+    ("Mirador", "Dashboard", "Painel"),
+    ("Barra de tareas", "Taskbar", "Barra de tarefas"),
+    ("Sonido", "Sound", "Som"),
+    ("Apariencia", "Appearance", "Aparência"),
+    ("Rendimiento", "Performance", "Desempenho"),
+    ("General", "General", "Geral"),
+    ("Elige qué secciones muestra", "Choose which sections it shows", "Escolha quais seções ele mostra"),
+    ("Disco", "Disk", "Disco"),
+    ("Red", "Network", "Rede"),
+    ("Procesos", "Processes", "Processos"),
+    ("Estilo", "Style", "Estilo"),
+    ("Abrir", "Open", "Abrir"),
+    ("Mezclador", "Mixer", "Mixer"),
+    ("Pausa automática", "Auto pause", "Pausa automática"),
+    ("Abrir gestión", "Open settings", "Abrir configurações"),
+    ("Salir", "Exit", "Sair"),
+    ("Normal", "Normal", "Normal"),
+    ("Como la trae Windows", "The way Windows ships it", "Como vem no Windows"),
+    ("Transparente", "Transparent", "Transparente"),
+    ("Se ve tu fondo de pantalla detrás", "Your wallpaper shows through", "Seu papel de parede aparece atrás"),
+    ("Vidrio", "Glass", "Vidro"),
+    ("Translúcida, con un toque de tu color", "Translucent, with a touch of your color", "Translúcida, com um toque da sua cor"),
+    ("Sólido", "Solid", "Sólido"),
+    ("Un solo color, el de tu tono", "A single color, from your tint", "Uma só cor, a do seu tom"),
+    ("Islas", "Islands", "Ilhas"),
+    ("Bloques separados sobre tu fondo de pantalla", "Separate blocks over your wallpaper", "Blocos separados sobre o papel de parede"),
+    ("Píldoras", "Pills", "Pílulas"),
+    ("Bloques con los extremos redondos", "Blocks with fully rounded ends", "Blocos com as pontas arredondadas"),
+    ("Flotante", "Floating", "Flutuante"),
+    ("Una sola pieza separada de los bordes", "One piece, away from the edges", "Uma só peça, longe das bordas"),
+    ("Pestañas", "Tabs", "Abas"),
+    ("Bloques pegados al borde de la pantalla", "Blocks attached to the screen edge", "Blocos presos à borda da tela"),
+    ("PERSONALIZAR", "CUSTOMIZE", "PERSONALIZAR"),
+    ("SISTEMA", "SYSTEM", "SISTEMA"),
+    ("EN VIVO", "LIVE", "AO VIVO"),
+    ("Panel de monitoreo del escritorio", "Desktop monitoring panel", "Painel de monitoramento da área de trabalho"),
+    ("Visible", "Visible", "Visível"),
+    ("Oculto", "Hidden", "Oculto"),
+    ("{n} de 6 secciones", "{n} of 6 sections", "{n} de 6 seções"),
+    ("SECCIONES VISIBLES", "VISIBLE SECTIONS", "SEÇÕES VISÍVEIS"),
+    ("CPU y hilos", "CPU and threads", "CPU e threads"),
+    ("Uso total y por hilo", "Total and per thread", "Uso total e por thread"),
+    ("Memoria", "Memory", "Memória"),
+    ("Usada y total", "Used and total", "Usada e total"),
+    ("Motor más cargado", "Busiest engine", "Motor mais ocupado"),
+    ("Espacio de C:", "Space on C:", "Espaço em C:"),
+    ("Descarga y subida", "Download and upload", "Download e upload"),
+    ("Los 5 que más usan", "The 5 heaviest", "Os 5 que mais usam"),
+    ("El panel se detiene solo cuando no se ve. Se ajusta en Rendimiento.", "The panel pauses by itself when hidden. Change it in Performance.", "O painel pausa sozinho quando não é visto. Ajuste em Desempenho."),
+    ("Elige cómo se ve y si se esconde cuando no la usas", "Choose how it looks and whether it hides when not in use", "Escolha a aparência e se ela some quando não é usada"),
+    ("Así se ve", "This is how it looks", "Fica assim"),
+    ("ESTILO", "STYLE", "ESTILO"),
+    ("COMPORTAMIENTO", "BEHAVIOR", "COMPORTAMENTO"),
+    ("Ocultar mientras no se usa", "Hide while not in use", "Ocultar enquanto não é usada"),
+    ("Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", "Shows when the mouse reaches the edge. Windows use the full screen.", "Aparece ao levar o mouse à borda. As janelas usam a tela toda."),
+    ("Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad.", "If Ascua ever crashes, the taskbar returns to normal by itself.", "Se o Ascua fechar por uma falha, a barra volta ao normal sozinha."),
+    ("Volumen general y de cada aplicación", "Main volume and volume for each app", "Volume geral e de cada aplicativo"),
+    ("Mezclador junto al reloj", "Mixer next to the clock", "Mixer ao lado do relógio"),
+    ("Un icono de altavoz abre el volumen de cada aplicación", "A speaker icon opens the volume of each app", "Um ícone de alto-falante abre o volume de cada aplicativo"),
+    ("Abrir mezclador", "Open mixer", "Abrir mixer"),
+    ("Dispositivos de sonido", "Sound devices", "Dispositivos de som"),
+    ("CÓMO SE USA", "HOW TO USE IT", "COMO USAR"),
+    ("Rueda del ratón", "Mouse wheel", "Roda do mouse"),
+    ("Sube y baja de 2 en 2", "Up and down by 2", "Sobe e desce de 2 em 2"),
+    ("Clic en el altavoz", "Click the speaker", "Clique no alto-falante"),
+    ("Silencia y devuelve el sonido", "Mutes and unmutes", "Silencia e reativa o som"),
+    ("Franja clara", "Light strip", "Faixa clara"),
+    ("Se mueve con lo que suena", "Moves with the sound", "Move-se com o som"),
+    ("SI NO VES EL ICONO", "IF YOU CANNOT SEE THE ICON", "SE NÃO VIR O ÍCONE"),
+    ("Windows guarda los iconos nuevos en la flecha que está junto al reloj.", "Windows keeps new icons behind the arrow next to the clock.", "O Windows guarda os ícones novos na seta ao lado do relógio."),
+    ("Ábrela y arrastra el altavoz hasta la barra para dejarlo a la vista.", "Open it and drag the speaker onto the taskbar to keep it visible.", "Abra-a e arraste o alto-falante até a barra para deixá-lo à vista."),
+    ("Tema y color de las ventanas de Ascua", "Theme and color of the Ascua windows", "Tema e cor das janelas do Ascua"),
+    ("TEMA", "THEME", "TEMA"),
+    ("Sincronizado", "Synced", "Sincronizado"),
+    ("Sigue a Windows", "Follows Windows", "Segue o Windows"),
+    ("Claro", "Light", "Claro"),
+    ("Fondo crema", "Cream background", "Fundo creme"),
+    ("Oscuro", "Dark", "Escuro"),
+    ("Fondo carbón", "Charcoal background", "Fundo carvão"),
+    ("TONO", "TINT", "TOM"),
+    ("Automático", "Automatic", "Automático"),
+    ("Sin tinte", "No tint", "Sem tom"),
+    ("Violeta", "Violet", "Violeta"),
+    ("Rosa", "Pink", "Rosa"),
+    ("Naranja", "Orange", "Laranja"),
+    ("Azul", "Blue", "Azul"),
+    ("Verde", "Green", "Verde"),
+    ("Turquesa", "Teal", "Turquesa"),
+    ("Automático toma el color de tu fondo de pantalla.", "Automatic takes the color from your wallpaper.", "Automático usa a cor do seu papel de parede."),
+    ("Colores originales de Ascua, sin mezclar.", "Original Ascua colors, untouched.", "Cores originais do Ascua, sem mistura."),
+    ("Usas un tono propio escrito en ascua.cfg.", "You are using a custom tint from ascua.cfg.", "Você usa um tom próprio escrito no ascua.cfg."),
+    ("Color fijo: no cambia aunque cambies el fondo de pantalla.", "Fixed color: it stays even if you change the wallpaper.", "Cor fixa: não muda mesmo que troque o papel de parede."),
+    ("Lo que gasta Ascua y cuándo se detiene", "What Ascua uses and when it pauses", "O que o Ascua gasta e quando ele pausa"),
+    ("Procesador de todo el equipo", "Processor, whole computer", "Processador do computador todo"),
+    ("PROCESADOR, ÚLTIMAS LECTURAS", "PROCESSOR, LATEST READINGS", "PROCESSADOR, ÚLTIMAS LEITURAS"),
+    ("AHORRO DE RECURSOS", "SAVING RESOURCES", "ECONOMIA DE RECURSOS"),
+    ("Parar si algo lo tapa", "Pause when covered", "Pausar se algo o cobrir"),
+    ("No mide ni dibuja si no se ve", "No measuring or drawing if hidden", "Não mede nem desenha oculto"),
+    ("Parar con juegos", "Pause during games", "Pausar em jogos"),
+    ("A pantalla completa", "In full screen", "Em tela cheia"),
+    ("SENSORES DE LA PLACA", "MOTHERBOARD SENSORS", "SENSORES DA PLACA-MÃE"),
+    ("Los lee Ascua directamente, sin programas extra", "Ascua reads them directly, no extra software", "O Ascua os lê diretamente, sem programas extras"),
+    ("Activos", "On", "Ativos"),
+    ("Tu placa los ofrece. Windows te pedirá permiso.", "Your board has them. Windows will ask for permission.", "Sua placa os oferece. O Windows pedirá permissão."),
+    ("Activar", "Turn on", "Ativar"),
+    ("Temperatura y ventilador del procesador", "Processor temperature and fan", "Temperatura e ventoinha do processador"),
+    ("Solo lectura: Ascua nunca cambia nada en la placa.", "Read only: Ascua never changes anything on the board.", "Somente leitura: o Ascua nunca muda nada na placa."),
+    ("Arranque, idioma y privacidad", "Startup, language and privacy", "Inicialização, idioma e privacidade"),
+    ("Lo apagaste en Windows: se vuelve a encender allí", "You turned it off in Windows: turn it back on there", "Você desativou no Windows: reative por lá"),
+    ("Abrir ajustes", "Open settings", "Abrir ajustes"),
+    ("Ascua arranca sola al iniciar sesión", "Ascua starts by itself when you sign in", "O Ascua inicia sozinho ao entrar no Windows"),
+    ("Abrir con Windows", "Start with Windows", "Abrir com o Windows"),
+    ("ACERCA DE", "ABOUT", "SOBRE"),
+    ("Versión", "Version", "Versão"),
+    ("Creada por", "Created by", "Criado por"),
+    ("No usa internet, no envía datos y no necesita cuenta.", "No internet, no data sent, no account needed.", "Não usa internet, não envia dados e não exige conta."),
+    ("Todos los derechos reservados.", "All rights reserved.", "Todos os direitos reservados."),
+    ("Abrir carpeta de ajustes", "Open settings folder", "Abrir pasta de ajustes"),
+    ("IDIOMA", "LANGUAGE", "IDIOMA"),
+    ("El de Windows", "Same as Windows", "O do Windows"),
+    // Mezclador, iconos junto al reloj y panel
+    ("Dispositivos", "Devices", "Dispositivos"),
+    ("Volumen general", "Main volume", "Volume geral"),
+    ("Sin salida de sonido", "No sound output", "Sem saída de som"),
+    ("APLICACIONES", "APPS", "APLICATIVOS"),
+    ("Ninguna aplicación está usando el sonido", "No app is using sound", "Nenhum aplicativo está usando o som"),
+    ("Silencio", "Muted", "Mudo"),
+    ("Sonidos del sistema", "System sounds", "Sons do sistema"),
+    ("Salida de sonido", "Sound output", "Saída de som"),
+    ("Aplicación", "App", "Aplicativo"),
+    ("Mirador apagado", "Dashboard is off", "Painel desligado"),
+    ("En pausa: el panel no se ve", "Paused: the panel is hidden", "Em pausa: o painel não está visível"),
+    ("Activo · 1 sección visible", "Active · 1 visible section", "Ativo · 1 seção visível"),
+    ("Activo · {n} secciones visibles", "Active · {n} visible sections", "Ativo · {n} seções visíveis"),
+    ("Sonido silenciado", "Sound muted", "Som silenciado"),
+    ("Volumen", "Volume", "Volume"),
+    ("Rueda: subir o bajar\nClic central: silenciar", "Wheel: up or down\nMiddle click: mute", "Roda: aumentar ou diminuir\nClique do meio: silenciar"),
+    ("Mezclador de sonido", "Sound mixer", "Mixer de som"),
+    ("Mezclador de sonido junto al reloj", "Sound mixer next to the clock", "Mixer de som ao lado do relógio"),
+    ("Activar sensores de la placa (pide permiso)", "Turn on board sensors (asks for permission)", "Ativar sensores da placa (pede permissão)"),
+    ("Salir de Ascua", "Exit Ascua", "Sair do Ascua"),
+    ("sin dato", "no data", "sem dado"),
+    ("activo {d} d {h} h", "up {d} d {h} h", "ativo {d} d {h} h"),
+    ("Descarga", "Download", "Download"),
+    ("Subida", "Upload", "Upload"),
+    ("PROCESOS POR CPU", "PROCESSES BY CPU", "PROCESSOS POR CPU"),
+    ("Disco C:", "Disk C:", "Disco C:"),
+    ("vida", "life", "vida"),
+    ("núcleos", "cores", "núcleos"),
+    ("Procesador", "Processor", "Processador"),
+    // Instalador
+    ("Sin internet y sin cuentas", "No internet, no accounts", "Sem internet e sem contas"),
+    ("Actualizar Ascua", "Update Ascua", "Atualizar o Ascua"),
+    ("Ya tienes esta versión: se repara y conserva tus ajustes.", "You already have this version: it repairs it and keeps your settings.", "Você já tem esta versão: ela é reparada e mantém seus ajustes."),
+    ("Tienes la {v}. Tus ajustes se conservan.", "You have {v}. Your settings are kept.", "Você tem a {v}. Seus ajustes são mantidos."),
+    ("Instalar Ascua", "Install Ascua", "Instalar o Ascua"),
+    ("Personaliza tu Windows y mira cómo va tu equipo.", "Customize Windows and see how your computer is doing.", "Personalize o Windows e veja como está seu computador."),
+    ("Está instalada en", "Installed in", "Instalado em"),
+    ("Se instala en", "Installs to", "Instala em"),
+    ("Cambiar", "Change", "Alterar"),
+    ("Acceso directo en el escritorio", "Desktop shortcut", "Atalho na área de trabalho"),
+    ("También queda en el menú Inicio", "It is also in the Start menu", "Também fica no menu Iniciar"),
+    ("Acepto la licencia", "I accept the license", "Aceito a licença"),
+    ("Leer licencias", "Read licenses", "Ler licenças"),
+    ("Cancelar", "Cancel", "Cancelar"),
+    ("Actualizar", "Update", "Atualizar"),
+    ("Instalar", "Install", "Instalar"),
+    ("Licencias", "Licenses", "Licenças"),
+    ("De terceros", "Third party", "De terceiros"),
+    ("Volver", "Back", "Voltar"),
+    ("Quitando Ascua", "Removing Ascua", "Removendo o Ascua"),
+    ("Actualizando", "Updating", "Atualizando"),
+    ("Instalando", "Installing", "Instalando"),
+    ("Tarda unos segundos. No apagues el equipo.", "It takes a few seconds. Do not turn off the computer.", "Leva alguns segundos. Não desligue o computador."),
+    ("Ascua está lista", "Ascua is ready", "O Ascua está pronto"),
+    ("La encuentras en el menú Inicio y junto al reloj.", "Find it in the Start menu and next to the clock.", "Ele está no menu Iniciar e ao lado do relógio."),
+    ("Instalada en", "Installed in", "Instalado em"),
+    ("Para quitarla: Configuración, Aplicaciones, Ascua.", "To remove it: Settings, Apps, Ascua.", "Para remover: Configurações, Aplicativos, Ascua."),
+    ("Cerrar", "Close", "Fechar"),
+    ("Abrir Ascua", "Open Ascua", "Abrir o Ascua"),
+    ("Quitar Ascua", "Remove Ascua", "Remover o Ascua"),
+    ("La barra de tareas vuelve a su aspecto de Windows.", "The taskbar goes back to its Windows look.", "A barra de tarefas volta à aparência do Windows."),
+    ("Borrar también mis ajustes", "Delete my settings too", "Apagar também meus ajustes"),
+    ("Si vuelves a instalarla, empezarás de cero", "If you install it again, you start fresh", "Se instalar de novo, começará do zero"),
+    ("Quitar", "Remove", "Remover"),
+    ("Ascua ya no está", "Ascua is gone", "O Ascua foi removido"),
+    ("Gracias por probarla.", "Thanks for trying it.", "Obrigado por experimentar."),
+    ("Se borraron también tus ajustes.", "Your settings were deleted too.", "Seus ajustes também foram apagados."),
+    ("Tus ajustes se conservan por si vuelves.", "Your settings are kept in case you return.", "Seus ajustes ficam guardados caso volte."),
+    ("No se pudo quitar", "Could not remove it", "Não foi possível remover"),
+    ("No se pudo instalar", "Could not install it", "Não foi possível instalar"),
+    ("Puedes intentarlo otra vez.", "You can try again.", "Você pode tentar de novo."),
+    ("Tu equipo quedó como estaba.", "Your computer is as it was.", "Seu computador ficou como estava."),
+    ("Reintentar", "Try again", "Tentar de novo"),
+    ("Algo falló en Windows. Inténtalo otra vez.", "Something failed in Windows. Try again.", "Algo falhou no Windows. Tente de novo."),
+    ("Esa carpeta no sirve: elige una vacía o nueva.", "That folder will not work: pick an empty one.", "Essa pasta não serve: escolha uma vazia ou nova."),
+    ("No hay espacio suficiente en esa unidad.", "There is not enough space on that drive.", "Não há espaço suficiente nessa unidade."),
+    ("Ascua sigue abierta. Ciérrala y prueba otra vez.", "Ascua is still open. Close it and try again.", "O Ascua está aberto. Feche-o e tente de novo."),
+    ("No se pudieron guardar los archivos.", "The files could not be saved.", "Não foi possível salvar os arquivos."),
+    ("Falta el permiso de administrador.", "Administrator permission is missing.", "Falta a permissão de administrador."),
+    ("Windows no dejó registrar la aplicación.", "Windows did not let the app register.", "O Windows não deixou registrar o aplicativo."),
+    ("No se pudo quitar el lector de temperatura.", "Could not remove the temperature reader.", "Não foi possível remover o leitor."),
+    ("Ocupa {a} · {b} libres", "Uses {a} · {b} free", "Ocupa {a} · {b} livres"),
+    ("Esperando tu permiso", "Waiting for your permission", "Aguardando sua permissão"),
+    ("No diste el permiso.", "Permission was not given.", "A permissão não foi dada."),
+    ("Cerrando Ascua", "Closing Ascua", "Fechando o Ascua"),
+    ("Quitando archivos", "Removing files", "Removendo arquivos"),
+    ("Copiando archivos", "Copying files", "Copiando arquivos"),
+    ("Registrando en Windows", "Registering with Windows", "Registrando no Windows"),
+    ("Monitor y personalización de Windows", "Windows monitor and customization", "Monitor e personalização do Windows"),
+    ("Dónde instalar Ascua", "Where to install Ascua", "Onde instalar o Ascua"),
+    ("Ascua necesita Windows 11, o Windows 10 versión 2004 o posterior.", "Ascua needs Windows 11, or Windows 10 version 2004 or later.", "O Ascua precisa do Windows 11, ou do Windows 10 versão 2004 ou posterior."),
+    ("Ascua no está instalada en este equipo.", "Ascua is not installed on this computer.", "O Ascua não está instalado neste computador."),
+];
+
+/// Lo que se acaba de dibujar en este hilo: todo texto fijo tiene traduccion, ninguno sale recortado, ni se sale de la
+/// ventana o de su control, y ninguno pisa a otro. Devuelve los fallos.
+#[cfg(test)]
+pub fn revisar(que: &str, ancho: f64, zonas: &[(f64, f64, f64, f64)]) -> std::collections::BTreeSet<String> {
+    let mut mal = std::collections::BTreeSet::new();
+    let ajeno = |s: &str| s.starts_with("C:\\") || ["ascua", "Ascua", "CPU", "RAM", "GPU", "Español", "English", "Português"].contains(&s) || !s.chars().any(|c| c.is_alphabetic());
+    // De los textos con datos basta su trozo fijo mas largo.
+    let trozo = |s: &'static str| s.split(['{', '}']).max_by_key(|p| p.len()).unwrap().trim();
+    let hechos: Vec<&str> = TEXTOS.iter().flat_map(|f| [f.0, f.1, f.2]).map(trozo).filter(|s| s.len() > 3).collect();
+    for s in VISTOS.take() {
+        if s.contains('…') {
+            mal.insert(format!("{que}: recortado: {s}"));
+        } else if !TEXTOS.iter().any(|f| f.0 == s) && !hechos.iter().any(|h| s.contains(h)) && !ajeno(&s) {
+            mal.insert(format!("{que}: sin traducir: {s}"));
+        }
+    }
+    let cajas = CAJAS.take();
+    for (i, (x0, y0, x1, y1, s)) in cajas.iter().enumerate() {
+        if *x0 < 0.0 || *x1 > ancho - 8.0 {
+            mal.insert(format!("{que}: se sale: {s} {x0:.0}..{x1:.0}"));
+        }
+        if let Some(z) = zonas.iter().find(|z| *x0 >= z.0 && *x0 < z.0 + z.2 && *y0 >= z.1 && *y1 <= z.1 + z.3) {
+            // Los botones pequenos de seccion llevan el nombre debajo del icono, sin margen propio.
+            if *x1 > z.0 + z.2 - if z.2 < 60.0 { -0.5 } else { 4.0 } {
+                mal.insert(format!("{que}: no cabe en su control: {s} {x1:.0} de {:.0}", z.0 + z.2));
+            }
+        }
+        for (a0, b0, a1, b1, o) in &cajas[i + 1..] {
+            if x1 > a0 && a1 > x0 && *y1 - 4.0 > *b0 && *b1 - 4.0 > *y0 {
+                mal.insert(format!("{que}: {s} pisa a {o}"));
+            }
+        }
+    }
+    mal
+}
+
+/// Las demas pruebas corren a la vez y tambien crean objetos graficos: se espera a que suelten los suyos. Una fuga de
+/// verdad no baja nunca y agota la espera.
+#[cfg(test)]
+pub fn baja_de(objetos: impl Fn() -> u32, tope: u32) -> bool {
+    (0..200).any(|_| {
+        if objetos() < tope {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        false
+    })
+}
+
+/// Lo que hay detras de las ventanas en las imagenes de prueba: un trozo de `ASCUA_FONDO` (1920 x 1080 en crudo, 4 bytes
+/// por pixel) o cuadros de colores fuertes, el caso dificil para leer.
+#[cfg(test)]
+pub fn detras(an: i32, al: i32, x: i32, y: i32) -> Vec<u32> {
+    match std::env::var("ASCUA_FONDO").ok().and_then(|r| std::fs::read(r).ok()) {
+        Some(b) => (0..an * al).map(|i| {
+            let k = (((y + i / an).clamp(0, 1079) * 1920 + (x + i % an).clamp(0, 1919)) * 4) as usize;
+            u32::from_le_bytes([b[k], b[k + 1], b[k + 2], 0])
+        }).collect(),
+        None => (0..an * al).map(|i| if (i % an) / 160 % 2 == (i / an) / 160 % 2 { 0x2A6FD0 } else { 0xF0E6D2 }).collect(),
+    }
+}
+
+/// Idioma de las imagenes de prueba: `ASCUA_IDIOMA=en`.
+#[cfg(test)]
+pub fn de_entorno() {
+    let v = std::env::var("ASCUA_IDIOMA").unwrap_or_default();
+    elegir(CLAVES.iter().position(|k| *k == v).filter(|i| *i > 0).unwrap_or(1) as u8);
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn la_tabla_esta_completa_y_sin_repetidos() {
+        for (i, f) in TEXTOS.iter().enumerate() {
+            assert!(!f.1.is_empty() && !f.2.is_empty(), "{}", f.0);
+            assert!(TEXTOS[..i].iter().all(|g| g.0 != f.0), "repetido: {}", f.0);
+            for dato in ["{n}", "{v}", "{a}", "{b}", "{d}", "{h}"] {
+                assert_eq!([f.1.contains(dato), f.2.contains(dato)], [f.0.contains(dato); 2], "{} pierde {dato}", f.0);
+            }
+        }
+    }
+
+    #[test]
+    fn cada_idioma_escribe_lo_suyo() {
+        assert_eq!([0x080A, 0x0C0A, 0x0416, 0x0816, 0x0409, 0x0411].map(de_windows), [ES, ES, PT, PT, EN, EN]);
+        let doc = "\u{feff}uno\n=====[ English ]=====\n\ndos\r\n=====[ x ]=====\ntres\n";
+        for (i, texto, numero, parte) in [(ES, "Sonido", "1,5 %", "uno"), (EN, "Sound", "1.5%", "dos"), (PT, "Som", "1,5%", "tres")] {
+            elegir(i);
+            assert_eq!((t("Sonido"), cifra("1.5 %".into()).as_str(), seccion(doc).as_str(), t("Discord")), (texto, numero, parte, "Discord"));
+        }
+    }
+}

@@ -1,0 +1,87 @@
+ASCUA
+Personalización de Windows y monitor de escritorio, ligero y sin publicidad.
+Creada por Ryu. © 2026 Ryu. Todos los derechos reservados (ver LICENCIA.txt).
+
+QUÉ HACE
+- Mirador: panel en el escritorio con hora, procesador, memoria, gráfica, disco, red y los programas que más usan el equipo.
+- Barra de tareas: ocho estilos, y ocultarla mientras no se usa.
+- Sonido: mezclador junto al reloj con el volumen de cada aplicación. La rueda del ratón sobre el icono sube o baja; el clic central silencia.
+- Apariencia: tema claro, oscuro o el de Windows, y un tono de color.
+- Se detiene sola cuando algo la tapa o hay un juego a pantalla completa.
+- Español, inglés y portugués: se cambia en General.
+
+CÓMO SE ABRE
+El zorro está junto al reloj. Si no lo ves, búscalo en la flecha de iconos ocultos. También sirve abrir Ascua desde el menú Inicio.
+
+CÓMO SE QUITA
+Configuración de Windows, Aplicaciones, Aplicaciones instaladas, Ascua, Desinstalar.
+
+PRIVACIDAD
+Ascua no usa internet, no envía datos y no necesita cuenta. Solo guarda tus ajustes en %LOCALAPPDATA%\Ascua.
+
+REQUISITOS Y LÍMITES
+- Windows 11 de 64 bits. Se instala también en Windows 10 (versión 2004 o posterior), pero ahí no se ha probado.
+- La temperatura del procesador desde la placa solo funciona en placas ASUS con chip NCT6798D. En las demás no se ofrece. Solo lee: nunca cambia nada.
+- Los estilos de la barra y Ocultar actúan sobre la barra del monitor principal.
+- Con la barra oculta, arrastrar un archivo hasta el borde no la hace aparecer.
+- Si cambias la escala de Windows, cierra Ascua y ábrela otra vez.
+
+=====[ English ]=====
+
+ASCUA
+Windows customization and desktop monitor, lightweight and ad-free.
+Created by Ryu. © 2026 Ryu. All rights reserved (see LICENCIA.txt).
+
+WHAT IT DOES
+- Dashboard: a desktop panel with the time, processor, memory, graphics, disk, network and the heaviest programs.
+- Taskbar: eight styles, and hiding it while it is not in use.
+- Sound: a mixer next to the clock with the volume of each app. The mouse wheel over the icon turns it up or down; a middle click mutes.
+- Appearance: light, dark or the Windows theme, and a color tint.
+- It pauses by itself when something covers it or a game runs in full screen.
+- Spanish, English and Portuguese: change it in General.
+
+HOW TO OPEN IT
+The fox is next to the clock. If you cannot see it, look behind the hidden icons arrow. You can also open Ascua from the Start menu.
+
+HOW TO REMOVE IT
+Windows Settings, Apps, Installed apps, Ascua, Uninstall.
+
+PRIVACY
+Ascua does not use the internet, sends no data and needs no account. It only keeps your settings in %LOCALAPPDATA%\Ascua.
+
+REQUIREMENTS AND LIMITS
+- 64-bit Windows 11. It also installs on Windows 10 (version 2004 or later), but it has not been tested there.
+- Processor temperature from the motherboard only works on ASUS boards with the NCT6798D chip. On others it is not offered. It only reads: it never changes anything.
+- Taskbar styles and Hide act on the taskbar of the main monitor.
+- With the taskbar hidden, dragging a file to the edge does not bring it back.
+- If you change the Windows scale, close Ascua and open it again.
+
+=====[ Português ]=====
+
+ASCUA
+Personalização do Windows e monitor de área de trabalho, leve e sem anúncios.
+Criado por Ryu. © 2026 Ryu. Todos os direitos reservados (ver LICENCIA.txt).
+
+O QUE FAZ
+- Painel: na área de trabalho, com hora, processador, memória, placa de vídeo, disco, rede e os programas que mais usam o computador.
+- Barra de tarefas: oito estilos, e ocultá-la enquanto não é usada.
+- Som: mixer ao lado do relógio com o volume de cada aplicativo. A roda do mouse sobre o ícone aumenta ou diminui; o clique do meio silencia.
+- Aparência: tema claro, escuro ou o do Windows, e um tom de cor.
+- Pausa sozinho quando algo o cobre ou há um jogo em tela cheia.
+- Espanhol, inglês e português: mude em Geral.
+
+COMO ABRIR
+A raposa fica ao lado do relógio. Se não a vir, procure na seta de ícones ocultos. Também dá para abrir o Ascua pelo menu Iniciar.
+
+COMO REMOVER
+Configurações do Windows, Aplicativos, Aplicativos instalados, Ascua, Desinstalar.
+
+PRIVACIDADE
+O Ascua não usa internet, não envia dados e não exige conta. Só guarda seus ajustes em %LOCALAPPDATA%\Ascua.
+
+REQUISITOS E LIMITES
+- Windows 11 de 64 bits. Também instala no Windows 10 (versão 2004 ou posterior), mas não foi testado nele.
+- A temperatura do processador pela placa-mãe só funciona em placas ASUS com o chip NCT6798D. Nas demais não é oferecida. Só lê: nunca muda nada.
+- Os estilos da barra e Ocultar atuam na barra do monitor principal.
+- Com a barra oculta, arrastar um arquivo até a borda não a faz aparecer.
+- Se mudar a escala do Windows, feche o Ascua e abra de novo.

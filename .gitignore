@@ -1,0 +1,13 @@
+# Compilados y paquetes: se generan con construir.ps1 y empaquetar.ps1
+/codigo/target/
+/app/
+/distribucion/build/
+# Configuración personal
+/datos/
+# Restos de edición y secretos
+*.tmp
+*.bak
+*.log
+.env
+*.pfx
+*.key

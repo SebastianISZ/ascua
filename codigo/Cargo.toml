@@ -1,0 +1,36 @@
+[package]
+name = "ascua"
+version = "0.8.0"
+edition = "2021"
+authors = ["Ryu"]
+license-file = "../LICENSE"
+publish = false
+description = "Ascua: personalizacion de Windows y monitor de escritorio, sin dependencias de terceros"
+
+# Sin dependencias: cada llamada a Windows se declara a mano en src/win.rs.
+[dependencies]
+
+[[bin]]
+name = "ascua-datos"
+path = "src/bin/datos.rs"
+
+[[bin]]
+name = "ascua-sensores"
+path = "src/bin/sensores.rs"
+
+[[bin]]
+name = "ascua-placa"
+path = "src/bin/placa.rs"
+
+# Instalador y desinstalador. Sus piezas se prueban dentro de ascua (instalacion.rs y asistente.rs).
+[[bin]]
+name = "ascua-instalar"
+path = "src/bin/instalar.rs"
+test = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

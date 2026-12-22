@@ -1,0 +1,114 @@
+//! Estilo de la barra de tareas: aplica a las ventanas de la barra el efecto de composicion de Windows
+//! (transparente, vidrio o solido), igual que hacen otras herramientas de personalizacion. No inyecta codigo
+//! en el Explorador: solo llama a `SetWindowCompositionAttribute` sobre sus ventanas, y es reversible.
+//! Si Ascua se cierra de forma limpia se restaura el aspecto original; si se mata el proceso, el efecto dura
+//! hasta que el Explorador se reinicie (con islas u ocultar, lo devuelve antes `guardia.rs`).
+
+use crate::win::*;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+pub const NORMAL: u8 = 0;
+pub const TRANSPARENTE: u8 = 1;
+pub const VIDRIO: u8 = 2;
+pub const SOLIDO: u8 = 3;
+/// Desde aqui, estilos que recortan la barra (`recorte.rs`); en lo demas equivalen a Transparente.
+pub const ISLAS: u8 = 4;
+/// Bloques con los extremos redondos.
+pub const PILDORAS: u8 = 5;
+/// Una sola pieza separada de los bordes de la pantalla.
+pub const FLOTANTE: u8 = 6;
+/// Bloques pegados al borde de la pantalla.
+pub const PESTANAS: u8 = 7;
+pub use crate::config::ESTILOS;
+
+pub fn recortada(modo: u8) -> bool {
+    modo >= ISLAS
+}
+
+/// true si la barra se parte segun donde esten sus botones (hay que leerlos).
+pub fn en_bloques(modo: u8) -> bool {
+    recortada(modo) && modo != FLOTANTE
+}
+
+static APLICADO: AtomicU8 = AtomicU8::new(0);
+
+#[repr(C)]
+struct Accent {
+    estado: i32,
+    flags: i32,
+    color: u32,
+    anim: i32,
+}
+
+#[repr(C)]
+struct Datos {
+    atributo: u32,
+    puntero: *mut c_void,
+    tam: usize,
+}
+
+unsafe fn poner(h: HWND, estado: i32, color: u32) {
+    // Funcion no documentada: si un Windows futuro la quita, la barra se queda como es y lo demas sigue.
+    static HAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*HAY.get_or_init(|| existe("user32.dll", "SetWindowCompositionAttribute")) {
+        return;
+    }
+    let mut a = Accent { estado, flags: 2, color, anim: 0 };
+    let mut d = Datos { atributo: 19, puntero: &mut a as *mut Accent as *mut c_void, tam: std::mem::size_of::<Accent>() };
+    SetWindowCompositionAttribute(h, &mut d as *mut Datos as *mut c_void);
+}
+
+/// Ventanas de barra de tareas: la principal y las de los otros monitores.
+unsafe fn barras() -> Vec<HWND> {
+    let mut v = Vec::new();
+    let p = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+    if !p.is_null() {
+        v.push(p);
+    }
+    let clase = w("Shell_SecondaryTrayWnd");
+    let mut h: HWND = std::ptr::null_mut();
+    for _ in 0..8 {
+        h = FindWindowExW(std::ptr::null_mut(), h, clase.as_ptr(), std::ptr::null());
+        if h.is_null() {
+            break;
+        }
+        v.push(h);
+    }
+    v
+}
+
+/// Aplica el modo elegido. Con `NORMAL` solo restaura si antes se habia cambiado algo.
+/// Se llama en cada tic: el Explorador deshace el efecto al abrir el menu Inicio o cambiar de escritorio.
+pub unsafe fn aplicar(modo: u8) {
+    let modo = if recortada(modo) { TRANSPARENTE } else { modo };
+    let previo = APLICADO.swap(modo, Ordering::Relaxed);
+    if modo == NORMAL && previo == NORMAL {
+        return;
+    }
+    let (r, g, b) = crate::tema::color_barra();
+    let bgr = (b << 16) | (g << 8) | r;
+    let (estado, color) = match modo {
+        TRANSPARENTE => (2, 0u32),
+        VIDRIO => (4, (0x66 << 24) | bgr),
+        SOLIDO => (1, (0xF2 << 24) | bgr),
+        _ => (0, 0),
+    };
+    for h in barras() {
+        poner(h, estado, color);
+    }
+}
+
+/// Devuelve la barra a su aspecto original (al cerrar Ascua).
+pub unsafe fn restaurar() {
+    if APLICADO.load(Ordering::Relaxed) != NORMAL {
+        aplicar(NORMAL);
+    }
+}
+
+/// Lo mismo desde el guardian, que no sabe que modo habia puesto Ascua.
+pub unsafe fn recuperar() {
+    for h in barras() {
+        poner(h, 0, 0);
+    }
+}
