@@ -95,10 +95,21 @@ pub fn nombre(ruta: &str) -> &str {
     limpia.rsplit(['\\', '/']).next().filter(|s| !s.is_empty()).unwrap_or(ruta)
 }
 
+/// La ruta de lo que de verdad hay ahi. Si «informe» no esta o no tiene extension, Windows abriria «informe.exe» en su lugar.
+fn exacta(ruta: &str) -> Option<String> {
+    let p = Path::new(ruta);
+    let m = std::fs::metadata(p).ok().filter(|_| p.is_absolute())?;
+    if m.is_dir() {
+        return Some(format!("{}\\", ruta.trim_end_matches(['\\', '/'])));
+    }
+    p.extension().map(|_| ruta.to_string())
+}
+
 /// Abre un archivo o carpeta con su programa predeterminado. false si ya no esta o no se pudo.
 pub unsafe fn abrir(ruta: &str) -> bool {
+    let Some(exacta) = exacta(ruta) else { return false };
     let verb = w("open");
-    let file = w(ruta);
+    let file = w(&exacta);
     ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), null(), null(), SW_SHOW) > 32
 }
 
@@ -249,6 +260,20 @@ mod pruebas {
         let b = std::fs::read(&f).unwrap();
         std::fs::remove_file(&f).unwrap();
         assert_eq!((&b[1..4], &b[16..24]), (&b"PNG"[..], &[0, 0, 0, 64, 0, 0, 0, 48][..]));
+    }
+
+    #[test]
+    fn se_abre_justo_lo_guardado() {
+        let d = std::env::temp_dir().join(format!("ascua-abrir-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("notas")).unwrap();
+        for n in ["informe.exe", "notas.exe", "suelto", "bien.txt"] {
+            std::fs::write(d.join(n), "").unwrap();
+        }
+        let r = |n: &str| exacta(&d.join(n).to_string_lossy());
+        let v = (r("informe"), r("notas"), r("suelto"), r("bien.txt"), exacta("bien.txt"));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!((v.0, v.2, v.4), (None, None, None));
+        assert!(v.1.unwrap().ends_with("notas\\") && v.3.unwrap().ends_with("bien.txt"));
     }
 
     #[test]

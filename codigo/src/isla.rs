@@ -1273,6 +1273,7 @@ impl Isla {
             }
             p.l.texto(20.0, 103.0, "No escribas contraseñas ni datos privados.", F_SEMI13, TEXTO(), false);
             p.boton((20.0, 138.0, 190.0, 36.0), "Encender traductor", true, Boton::TraduEncender);
+            p.l.texto_corto(20.0, 184.0, self.fallo, F_REG12, MUDO(), 370.0);
             return;
         }
         let e = &self.tradu;
@@ -1610,8 +1611,9 @@ impl Isla {
                 self.traducir(true); // por si venia un texto del portapapeles
             }
             Boton::TraduApagar => {
+                self.tradu.cache.lock().unwrap_or_else(|e| e.into_inner()).cerrada = true; // corta lo que este en camino
                 self.agenda.traductor = false;
-                self.agenda.guardar();
+                self.fallo = if self.agenda.guardar() { "" } else { "No se pudo guardar en el disco." };
                 self.tradu = traductor::Estado::nuevo(self.tradu.ahora.destino);
                 self.campo.clear();
                 (self.cursor, self.foco) = (0, None);
@@ -2146,7 +2148,7 @@ mod pruebas {
         i.uso = Some(Uso { hay: true, mudo: true, apps: vec![] });
         v.push(("controles-mudo".into(), i));
         let mut i = de_muestra(P_TRADU);
-        i.agenda.traductor = false;
+        (i.agenda.traductor, i.fallo) = (false, "No se pudo guardar en el disco.");
         v.push(("tradu-apagado".into(), i));
         let mut i = de_muestra(P_TRADU);
         i.campo.clear();

@@ -117,7 +117,7 @@ fn interpretar(json: &str) -> Respuesta {
     if estado != "200" {
         return Respuesta::Mal(if texto.contains("DISTINCT LANGUAGES") { Fallo::Mismo } else { Fallo::Servicio });
     }
-    let idioma = cadena(datos, "detectedLanguage").map(|d| d.trim().to_string()).filter(|d| (2..=12).contains(&d.len()) && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    let idioma = cadena(datos, "detectedLanguage").map(|d| d.trim().to_string()).filter(|d| (2..=12).contains(&d.len()) && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !d.to_ascii_lowercase().starts_with("auto"));
     match (texto.is_empty(), idioma) {
         (false, i) => Respuesta::Bien(texto, i),
         (true, Some(i)) => Respuesta::SoloIdioma(i),
@@ -146,7 +146,11 @@ type Clave = (String, String, String);
 
 /// Lo ultimo traducido: `(frase, origen, destino)` -> `(traduccion, idioma detectado)`.
 #[derive(Default)]
-pub struct Cache(Vec<(Clave, (String, Option<String>))>);
+pub struct Cache {
+    hechas: Vec<(Clave, (String, Option<String>))>,
+    /// Se apago el traductor: lo que quedara a medias no envia nada mas.
+    pub cerrada: bool,
+}
 
 /// Una frase, de la memoria o del servicio.
 fn una(frase: &str, origen: &str, destino: &str, cache: &Mutex<Cache>, traer: Traer) -> Result<(String, Option<String>), Fallo> {
@@ -154,8 +158,14 @@ fn una(frase: &str, origen: &str, destino: &str, cache: &Mutex<Cache>, traer: Tr
         return Err(Fallo::Mismo);
     }
     let clave = (frase.to_string(), origen.to_string(), destino.to_string());
-    if let Some((_, r)) = cache.lock().unwrap_or_else(|e| e.into_inner()).0.iter().find(|(k, _)| *k == clave) {
-        return Ok(r.clone());
+    {
+        let c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, r)) = c.hechas.iter().find(|(k, _)| *k == clave) {
+            return Ok(r.clone());
+        }
+        if c.cerrada {
+            return Err(Fallo::Conexion);
+        }
     }
     let r = match interpretar(&traer(frase, &format!("{}|{destino}", if origen == "auto" { "Autodetect" } else { origen }))?) {
         Respuesta::Bien(t, i) => (t, i),
@@ -164,8 +174,8 @@ fn una(frase: &str, origen: &str, destino: &str, cache: &Mutex<Cache>, traer: Tr
         Respuesta::Mal(f) => return Err(f),
     };
     let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
-    c.0.insert(0, (clave, r.clone()));
-    c.0.truncate(MAX_CACHE);
+    c.hechas.insert(0, (clave, r.clone()));
+    c.hechas.truncate(MAX_CACHE);
     Ok(r)
 }
 
@@ -371,7 +381,27 @@ mod pruebas {
         con("Good morning everyone. How are\n12 !", "auto", "es", None, &c, &traer).unwrap();
         assert_eq!(pedidas.take(), ["How are|en|es"], "ni lo ya traducido ni las cifras se vuelven a pedir");
         (0..200).for_each(|i| _ = una(&format!("f{i}"), "en", "es", &c, &traer));
-        assert_eq!(c.lock().unwrap().0.len(), MAX_CACHE);
+        assert_eq!(c.lock().unwrap().hechas.len(), MAX_CACHE);
+    }
+
+    #[test]
+    fn al_apagarlo_no_sale_nada_mas() {
+        let (c, n) = (Mutex::new(Cache::default()), RefCell::new(0));
+        let traer = |f: &str, _: &str| {
+            *n.borrow_mut() += 1;
+            c.lock().unwrap().cerrada = true; // se apaga con la primera frase en camino
+            Ok(bien(f, "en"))
+        };
+        assert_eq!(con("One thing here. Two things. Three things.", "en", "es", None, &c, &traer), Err(Fallo::Conexion));
+        assert_eq!(n.take(), 1);
+    }
+
+    #[test]
+    fn un_idioma_detectado_absurdo_no_da_vueltas() {
+        let c = Mutex::new(Cache::default());
+        for i in ["auto", "AUTO", "Autodetect"] {
+            assert_eq!(con("Hola", "auto", "en", None, &c, &|_, _| Ok(SOLO.replace("\"es\"", &format!("\"{i}\"")))), Err(Fallo::Servicio));
+        }
     }
 
     #[test]
