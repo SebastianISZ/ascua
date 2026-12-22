@@ -25,7 +25,7 @@ Ascua is a free Windows app that brings together what usually takes three progra
 ## What is it for?
 
 - **Taskbar.** Eight styles: normal, transparent, glass, solid, islands, pills, floating and tabs. The ones that cut it out have a fine border. It has three transparency levels, can hide while you are not using it and, if your Windows allows it, goes at the bottom, top or side.
-- **Dynamic island.** A pill with the time that opens when the mouse gets close: volume, music, microphone, calendar, weather, timer, reminders and computer status. It also shows the volume when it changes.
+- **Dynamic island.** A pill with the time that opens when the mouse gets close: volume, music, microphone, calendar, weather, timer, reminders, computer status, a shelf for files and screenshots, a clipboard and a translator that works as you type. It also shows the volume when it changes.
 - **Dashboard.** A desktop panel with the time, processor, memory, graphics, every disk, network, battery and the heaviest programs. Put it anywhere, in three sizes, and it can graph the last minute.
 - **Sound and microphone.** Two icons next to the clock. One opens the volume of each app; the other tells you who is using your microphone and mutes it for all of them or just one.
 - **Appearance.** Light, dark or the Windows theme, and the color of your wallpaper or one you choose.
@@ -76,7 +76,7 @@ The same file updates Ascua and keeps your settings. To remove it: Settings, App
 ## Privacy and security
 
 - No account and no tracking. Your settings and reminders stay on your computer.
-- It only uses the internet for the weather, which is off by default. If you turn it on, it sends Open-Meteo the city you type and its location.
+- It only uses the internet for the weather and the translator, both off by default. The weather sends Open-Meteo the city you type and its location. The translator sends what you type or paste in it to MyMemory (mymemory.translated.net), which keeps the texts it receives.
 - It installs no drivers, does not modify other programs and only reads the sensors: it never writes to them.
 - Written in Rust with no third-party libraries. The code is here for anyone to review.
 
@@ -88,6 +88,7 @@ The same file updates Ascua and keeps your settings. To remove it: Settings, App
 | Windows and drawing | Windows API: Win32, GDI and DWM |
 | Sound and system readings | Core Audio, PDH and WMI, from Windows |
 | Weather | Data from [Open-Meteo](https://open-meteo.com) (CC BY 4.0) |
+| Translator | [MyMemory](https://mymemory.translated.net), free service with a daily quota |
 | Building and packaging | PowerShell |
 
 ## Build the code

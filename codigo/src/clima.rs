@@ -65,7 +65,7 @@ pub fn que(codigo: u16, dia: bool) -> (&'static str, u8) {
 }
 
 /// Objeto o lista que sigue a `"clave":`, hasta que se cierra.
-fn dentro<'a>(j: &'a str, clave: &str) -> Option<&'a str> {
+pub(crate) fn dentro<'a>(j: &'a str, clave: &str) -> Option<&'a str> {
     let r = j[j.find(&format!("\"{clave}\":"))? + clave.len() + 3..].trim_start();
     let (mut hondo, mut cadena, mut salto) = (0usize, false, false);
     for (i, c) in r.char_indices() {
@@ -96,7 +96,7 @@ fn numero(j: &str, clave: &str) -> Option<f64> {
     r[..fin].parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn cadena(j: &str, clave: &str) -> Option<String> {
+pub(crate) fn cadena(j: &str, clave: &str) -> Option<String> {
     let r = j[j.find(&format!("\"{clave}\":"))? + clave.len() + 3..].trim_start().strip_prefix('"')?;
     let (mut s, mut c) = (String::new(), r.chars());
     loop {
@@ -134,7 +134,7 @@ fn leer_tiempo(j: &str) -> Option<Tiempo> {
 }
 
 /// Letras y cifras tal cual; lo demas, con %.
-fn para_url(t: &str) -> String {
+pub(crate) fn para_url(t: &str) -> String {
     t.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
@@ -162,26 +162,31 @@ fn asa(p: *mut c_void) -> Option<Asa> {
 
 /// GET por HTTPS con el certificado comprobado por Windows. Espera: se llama fuera del hilo de las ventanas.
 unsafe fn pedir(servidor: &str, ruta: &str) -> Option<String> {
-    let s = asa(WinHttpOpen(w("Ascua").as_ptr(), 4, null(), null(), 0))?; // proxy automatico
+    pedir_o_codigo(servidor, ruta).ok()
+}
+
+/// Lo mismo, con el codigo HTTP si el servidor dijo que no (0: no se llego a el).
+pub(crate) unsafe fn pedir_o_codigo(servidor: &str, ruta: &str) -> Result<String, u32> {
+    let s = asa(WinHttpOpen(w("Ascua").as_ptr(), 4, null(), null(), 0)).ok_or(0u32)?; // proxy automatico
     WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 5000);
-    let c = asa(WinHttpConnect(s.0, w(servidor).as_ptr(), 443, 0))?;
-    let r = asa(WinHttpOpenRequest(c.0, w("GET").as_ptr(), w(ruta).as_ptr(), null(), null(), null(), 0x80_0000))?; // WINHTTP_FLAG_SECURE
+    let c = asa(WinHttpConnect(s.0, w(servidor).as_ptr(), 443, 0)).ok_or(0u32)?;
+    let r = asa(WinHttpOpenRequest(c.0, w("GET").as_ptr(), w(ruta).as_ptr(), null(), null(), null(), 0x80_0000)).ok_or(0u32)?; // WINHTTP_FLAG_SECURE
     if WinHttpSendRequest(r.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(r.0, null_mut()) == 0 {
-        return None;
+        return Err(0);
     }
     let (mut codigo, mut tam) = (0u32, 4u32);
     // Codigo de estado, como numero.
     if WinHttpQueryHeaders(r.0, 19 | 0x2000_0000, null(), &mut codigo as *mut u32 as *mut c_void, &mut tam, null_mut()) == 0 || codigo != 200 {
-        return None;
+        return Err(codigo);
     }
     let (mut todo, mut b) = (Vec::new(), [0u8; 4096]);
     loop {
         let mut n = 0u32;
         if WinHttpReadData(r.0, b.as_mut_ptr() as *mut c_void, b.len() as u32, &mut n) == 0 || todo.len() + n as usize > TOPE {
-            return None;
+            return Err(0);
         }
         if n == 0 {
-            return String::from_utf8(todo).ok();
+            return String::from_utf8(todo).map_err(|_| 0);
         }
         todo.extend_from_slice(&b[..(n as usize).min(b.len())]);
     }

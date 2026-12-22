@@ -113,6 +113,10 @@ pub const VK_SPACE: usize = 32;
 pub const VK_SHIFT: i32 = 0x10;
 pub const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
 pub const WM_DISPLAYCHANGE: u32 = 0x7E;
+pub const CF_DIB: u32 = 8;
+pub const CF_UNICODETEXT: u32 = 13;
+pub const CF_HDROP: u32 = 15;
+pub const GMEM_MOVEABLE: u32 = 0x0002;
 pub const SM_CXICON: i32 = 11;
 pub const SM_CXSMICON: i32 = 49;
 
@@ -434,6 +438,8 @@ extern "system" {
     pub fn GetLocaleInfoEx(locale: *const u16, que: u32, salida: *mut u16, tam: i32) -> i32;
     pub fn GlobalLock(h: HANDLE) -> *mut c_void;
     pub fn GlobalUnlock(h: HANDLE) -> BOOL;
+    pub fn GlobalAlloc(flags: u32, tam: usize) -> HANDLE;
+    pub fn GlobalFree(h: HANDLE) -> HANDLE;
     pub fn GlobalSize(h: HANDLE) -> usize;
     pub fn GetModuleHandleW(lpModuleName: *const u16) -> HANDLE;
     pub fn CreateMutexW(attr: *mut c_void, inicial: BOOL, nombre: *const u16) -> HANDLE;
@@ -533,6 +539,7 @@ api! { "user32.dll";
     fn GetMessageW(m: *mut MSG, h: HWND, min: u32, max: u32) -> BOOL;
     fn TranslateMessage(m: *const MSG) -> BOOL;
     fn DispatchMessageW(m: *const MSG) -> isize;
+    fn PeekMessageW(m: *mut MSG, h: HWND, a: u32, b: u32, quitar: u32) -> BOOL;
     fn PostQuitMessage(codigo: i32) -> ();
     fn SetTimer(h: HWND, id: usize, ms: u32, f: *mut c_void) -> usize;
     fn KillTimer(h: HWND, id: usize) -> BOOL;
@@ -605,6 +612,8 @@ api! { "user32.dll";
     fn OpenClipboard(h: HWND) -> BOOL;
     fn CloseClipboard() -> BOOL;
     fn GetClipboardData(formato: u32) -> HANDLE;
+    fn SetClipboardData(formato: u32, datos: HANDLE) -> HANDLE;
+    fn EmptyClipboard() -> BOOL;
     fn GetRawInputData(entrada: isize, que: u32, datos: *mut c_void, tam: *mut u32, cabecera: u32) -> u32;
 }
 
@@ -612,6 +621,8 @@ api! { "shell32.dll";
     fn Shell_NotifyIconW(accion: u32, datos: *mut NOTIFYICONDATAW) -> BOOL;
     fn Shell_NotifyIconGetRect(cual: *const NOTIFYICONIDENTIFIER, r: *mut RECT) -> i32;
     fn ShellExecuteW(h: HWND, verbo: *const u16, archivo: *const u16, parametros: *const u16, carpeta: *const u16, mostrar: i32) -> isize;
+    fn SHFileOperationW(que: *mut SHFILEOPSTRUCTW) -> i32;
+    fn DragQueryFileW(drop: HANDLE, index: u32, buf: *mut u16, len: u32) -> u32;
     fn ShellExecuteExW(info: *mut SHELLEXECUTEINFOW) -> BOOL;
     fn SHGetFolderPathW(h: HWND, cual: i32, ficha: HANDLE, flags: u32, salida: *mut u16) -> i32;
     fn SHQueryUserNotificationState(estado: *mut i32) -> i32;
@@ -631,6 +642,18 @@ pub struct PROCESSENTRY32W {
     pub pcPriClassBase: i32,
     pub dwFlags: u32,
     pub szExeFile: [u16; 260],
+}
+
+#[repr(C)]
+pub struct SHFILEOPSTRUCTW {
+    pub hwnd: HWND,
+    pub wFunc: u32,
+    pub pFrom: *const u16,
+    pub pTo: *const u16,
+    pub fFlags: u16,
+    pub fAnyOperationsAborted: BOOL,
+    pub hNameMappings: *mut c_void,
+    pub lpszProgressTitle: *const u16,
 }
 
 #[repr(C)]
@@ -656,6 +679,8 @@ api! { "gdiplus.dll";
     fn GdipSetPixelOffsetMode(g: *mut c_void, modo: i32) -> i32;
     fn GdipDrawImageRectRectI(g: *mut c_void, imagen: *mut c_void, x: i32, y: i32, w: i32, h: i32, x1: i32, y1: i32, w1: i32, h1: i32, unidad: i32, atributos: *const c_void, f: usize, dato: *mut c_void) -> i32;
     fn GdipDeleteGraphics(g: *mut c_void) -> i32;
+    fn GdipCreateBitmapFromGdiDib(info: *const c_void, bits: *const c_void, bitmap: *mut *mut c_void) -> i32;
+    fn GdipSaveImageToFile(imagen: *mut c_void, archivo: *const u16, formato: *const c_void, nada: *const c_void) -> i32;
 }
 
 api! { "combase.dll";

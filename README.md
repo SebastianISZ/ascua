@@ -25,7 +25,7 @@ Ascua es una aplicación gratuita para Windows que reúne en un solo lugar lo qu
 ## ¿Para qué sirve?
 
 - **Barra de tareas.** Ocho estilos: normal, transparente, vidrio, sólido, islas, píldoras, flotante y pestañas. Los que la recortan llevan un borde fino. Tiene tres niveles de transparencia, puede ocultarse mientras no la usas y, si tu Windows lo permite, va abajo, arriba o a un lado.
-- **Isla dinámica.** Una píldora con la hora que se abre al acercar el ratón: volumen, música, micrófono, calendario, clima, temporizador, recordatorios y estado del equipo. También enseña el volumen cuando cambia.
+- **Isla dinámica.** Una píldora con la hora que se abre al acercar el ratón: volumen, música, micrófono, calendario, clima, temporizador, recordatorios, estado del equipo, un estante para archivos y capturas, un portapapeles y un traductor que traduce mientras escribes. También enseña el volumen cuando cambia.
 - **Mirador.** Panel en el escritorio con hora, procesador, memoria, gráfica, todos los discos, red, batería y los programas que más gastan. Lo pones donde quieras, en tres tamaños, y puede dibujar el último minuto.
 - **Sonido y micrófono.** Dos iconos junto al reloj. Uno abre el volumen de cada aplicación; el otro dice quién usa tu micrófono y lo silencia para todas o para una.
 - **Apariencia.** Tema claro, oscuro o el de Windows, y el color de tu fondo de pantalla o el que elijas.
@@ -76,7 +76,7 @@ El mismo archivo sirve para actualizar y conserva tus ajustes. Para quitarla: Co
 ## Privacidad y seguridad
 
 - No necesita cuenta y no te rastrea. Tus ajustes y recordatorios se quedan en tu equipo.
-- Solo usa internet para el clima, que viene apagado. Si lo enciendes, envía a Open-Meteo la ciudad que escribes y su ubicación.
+- Solo usa internet para el clima y el traductor, que vienen apagados. El clima envía a Open-Meteo la ciudad que escribes y su ubicación. El traductor envía a MyMemory (mymemory.translated.net), que guarda los textos que recibe, lo que escribas o pegues en él.
 - No instala controladores, no modifica otros programas y solo lee los sensores: nunca escribe en ellos.
 - Escrita en Rust sin bibliotecas de terceros. El código está aquí para que cualquiera lo revise.
 
@@ -88,6 +88,7 @@ El mismo archivo sirve para actualizar y conserva tus ajustes. Para quitarla: Co
 | Ventanas y dibujo | API de Windows: Win32, GDI y DWM |
 | Sonido y lecturas del equipo | Core Audio, PDH y WMI, de Windows |
 | Clima | Datos de [Open-Meteo](https://open-meteo.com) (CC BY 4.0) |
+| Traductor | [MyMemory](https://mymemory.translated.net), servicio gratuito con cupo diario |
 | Compilar y empaquetar | PowerShell |
 
 ## Compilar el código

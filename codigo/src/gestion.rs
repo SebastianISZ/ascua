@@ -824,13 +824,14 @@ fn pagina_isla(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, 
     fila(l, z, hover, (CX, 350.0, 208.0, 40.0, 220.0), &ISLA_LUGAR, cfg.isla_lugar, Accion::IslaLugar);
     rotulo(l, 406.0, "QUÉ TRAE");
     for (i, (n, ico)) in crate::isla::PAGINAS.iter().enumerate() {
-        let (x, a) = (CX + i as f64 * 94.0, Accion::VerIsla(i as u8));
-        eleccion(l, z, hover, (x, 426.0, 84.0, 70.0, 14.0), false, a);
-        l.icono(*ico, x + 32.0, 438.0, ACENTO_TXT());
-        l.texto_centrado(x + 42.0, 468.0, n, F_REG11, TEXTO());
+        let (col, fila_i) = (i % 5, i / 5);
+        let (x, y, a) = (CX + col as f64 * 108.0, 426.0 + fila_i as f64 * 78.0, Accion::VerIsla(i as u8));
+        eleccion(l, z, hover, (x, y, 98.0, 68.0, 14.0), false, a);
+        l.icono(*ico, x + 39.0, y + 12.0, ACENTO_TXT());
+        l.texto_centrado(x + 49.0, y + 42.0, n, F_REG11, TEXTO());
     }
-    l.texto(CX, 512.0, "Púlsalas para abrirla en esa página. Dentro, la rueda del ratón pasa de una a otra.", F_REG12, SEC(), false);
-    l.texto(CX, 534.0, "Sobre la canción, la rueda cambia el volumen de ese programa. El clima se enciende al escribir tu ciudad.", F_REG12, SEC(), false);
+    l.texto(CX, 590.0, "Púlsalas para abrirla en esa página. Dentro, la rueda del ratón pasa de una a otra.", F_REG12, SEC(), false);
+    l.texto(CX, 612.0, "Sobre la canción, la rueda cambia el volumen de ese programa. El clima se enciende al escribir tu ciudad.", F_REG12, SEC(), false);
 }
 
 fn pagina_sonido(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, hover: Option<Accion>) {
@@ -950,7 +951,7 @@ fn pagina_general(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Context
     l.marca(309.0, 274.0, 96.0);
     l.texto(433.0, 264.0, "ascua", F_SEMI26, TEXTO(), false);
     l.texto(433.0, 303.0, &format!("{} {} · {} {}", t("Versión"), env!("CARGO_PKG_VERSION"), t("Creada por"), env!("CARGO_PKG_AUTHORS")), F_REG14, SEC(), false);
-    l.texto(433.0, 335.0, "Sin cuenta ni rastreo. Internet, solo para el clima si lo enciendes.", F_REG14, TEXTO(), false);
+    l.texto(433.0, 335.0, "Sin cuenta ni rastreo. Internet, solo si enciendes el clima o el traductor.", F_REG14, TEXTO(), false);
     l.texto(433.0, 357.0, &format!("© 2026 {}. {}", env!("CARGO_PKG_AUTHORS"), t("Todos los derechos reservados.")), F_REG14, TEXTO(), false);
     accion_boton(l, z, hover, CX, 414.0, 212.0, "Abrir carpeta de ajustes", false, Accion::Carpeta);
     accion_boton(l, z, hover, CX + 224.0, 414.0, 232.0, "Buscar versión nueva", false, Accion::Novedades);

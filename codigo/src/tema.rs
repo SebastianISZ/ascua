@@ -22,6 +22,8 @@ static ACENTOS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 const BRASA: [Color; 8] = [NARANJA, rgb(217, 119, 6), rgb(184, 74, 14), rgb(156, 61, 8), NARANJA, rgb(217, 119, 6), rgb(255, 140, 80), rgb(255, 227, 200)];
 static PROXIMA: AtomicU64 = AtomicU64::new(0);
 static HUELLA: Mutex<String> = Mutex::new(String::new());
+/// Fondo animado que habia la ultima vez que se miro.
+static VISTO: Mutex<String> = Mutex::new(String::new());
 
 /// Fija el tema de Ascua (config: sincronizado, claro u oscuro). Se aplica en la siguiente llamada a `refrescar`.
 pub fn elegir(t: u8) {
@@ -92,36 +94,117 @@ pub fn releer() {
     HUELLA.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// Cada cuanto se mira el color de un fondo animado.
-const ANIMADO_MS: u64 = 60_000;
+/// Si Wallpaper Engine esta abierto, devuelve la huella del fondo activo (`motor|<archivo>`) o `motor` si no se puede leer
+/// su configuracion. Asi cada fondo animado fija su primer color y solo se relee al cambiar de fondo o al llamar a `releer()`.
+fn motor_de_fondos() -> Option<String> {
+    let pid = pid_motor_de_fondos()?;
+    let id = ruta_proceso(pid)
+        .and_then(|exe| std::path::Path::new(&exe).parent().map(|d| d.join("config.json")))
+        .and_then(|cfg| leer_fondo_wallpaper_engine(&cfg));
+    Some(match id {
+        Some(f) => format!("motor|{f}"),
+        None => "motor".into(),
+    })
+}
 
-/// true si Wallpaper Engine esta abierto: Windows sigue informando de una imagen fija que no es la que se ve.
-fn motor_de_fondos() -> bool {
+fn pid_motor_de_fondos() -> Option<u32> {
     unsafe {
         let snap = CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
         if snap.is_null() || snap as isize == -1 {
-            return false;
+            return None;
         }
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
         e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut hallado = false;
+        let mut pid = None;
         let mut ok = Process32FirstW(snap, &mut e);
         while ok != 0 {
             let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
             let nombre = String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase();
             if nombre == "wallpaper32.exe" || nombre == "wallpaper64.exe" {
-                hallado = true;
+                pid = Some(e.th32ProcessID);
                 break;
             }
             ok = Process32NextW(snap, &mut e);
         }
         CloseHandle(snap);
-        hallado
+        pid
     }
 }
 
+fn ruta_proceso(pid: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut tam = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut tam);
+        CloseHandle(h);
+        (ok != 0 && tam > 0).then(|| String::from_utf16_lossy(&buf[..tam as usize]))
+    }
+}
+
+/// Lee el fondo activo de `config.json` de Wallpaper Engine (solo lectura, con tope de tamano).
+fn leer_fondo_wallpaper_engine(ruta: &std::path::Path) -> Option<String> {
+    const MAX_JSON: u64 = 512 * 1024;
+    if std::fs::metadata(ruta).ok()?.len() > MAX_JSON {
+        return None;
+    }
+    let texto = std::fs::read_to_string(ruta).ok()?;
+    extraer_fondo_motor(&texto)
+}
+
+/// Saca la primera ruta `"file"` dentro del bloque `"selectedwallpapers"` sin dependencias externas.
+fn extraer_fondo_motor(json: &str) -> Option<String> {
+    let (_, resto) = json.split_once("\"selectedwallpapers\"")?;
+    let inicio = resto.find('{')?;
+    let bloque = &resto[inicio..];
+    // Limite del objeto `selectedwallpapers` contando llaves para no leer claves fuera de el.
+    let mut prof = 0usize;
+    let mut fin = bloque.len();
+    for (i, c) in bloque.char_indices() {
+        match c {
+            '{' => prof += 1,
+            '}' => {
+                prof = prof.saturating_sub(1);
+                if prof == 0 {
+                    fin = i + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let (_, despues_file) = bloque[..fin].split_once("\"file\"")?;
+    let (_, despues_dos_puntos) = despues_file.split_once(':')?;
+    let s = despues_dos_puntos.trim_start();
+    let mut chars = s.chars();
+    if chars.next()? != '"' {
+        return None;
+    }
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if out.len() >= 512 {
+            return None;
+        }
+        match c {
+            '"' => return (!out.is_empty()).then_some(out),
+            '\\' => match chars.next()? {
+                '\\' => out.push('\\'),
+                '"' => out.push('"'),
+                '/' => out.push('/'),
+                otro => out.push(otro),
+            },
+            otro if !otro.is_control() => out.push(otro),
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Tono de la interfaz: el que indique el usuario (`tono=` en ascua.cfg, color o imagen), si no el fondo de pantalla de
-/// Windows. Con Wallpaper Engine abierto, el color de lo que de verdad se ve en el escritorio, que se mira cada minuto.
+/// Windows. Con Wallpaper Engine abierto, fija el primer color que detecta del escritorio y no vuelve a cambiarlo salvo al releer.
 /// De la imagen solo queda un color. Todo es local: no se guarda ni se envia nada.
 fn leer_fondo() -> bool {
     let manual = crate::config::tono();
@@ -141,14 +224,20 @@ fn leer_fondo() -> bool {
     let ruta = match manual {
         Some(m) => m,
         None => {
-            if motor_de_fondos() {
-                PROXIMA.store(unsafe { GetTickCount64() } + ANIMADO_MS, Ordering::Relaxed);
-                let nuevo = HUELLA.lock().map_or(false, |mut h| std::mem::replace(&mut *h, "motor".into()) != "motor");
-                // Un video cambia sin parar: el color solo se mueve si el fondo es claramente otro.
-                return match unsafe { muestrear_escritorio() } {
-                    Some(t) if nuevo || otro_color(tono_actual(), t) => poner_tono(t),
-                    _ => false,
+            if let Some(huella) = motor_de_fondos() {
+                // Con fondo animado se fija el primer color valido de cada fondo; si cambia de fondo o se llama a `releer()`, se vuelve a tomar.
+                // Al cambiar de fondo, el motor apunta el nuevo antes de ensenarlo: se espera un turno o se fijaria el color del anterior.
+                let antes = HUELLA.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let mut visto = VISTO.lock().unwrap_or_else(|e| e.into_inner());
+                if !debe_muestrear_motor(&antes, &visto, &huella) {
+                    *visto = huella;
+                    return false;
+                }
+                let Some(t) = (unsafe { muestrear_escritorio() }) else {
+                    return false;
                 };
+                *HUELLA.lock().unwrap_or_else(|e| e.into_inner()) = huella;
+                return poner_tono(t);
             }
             unsafe {
                 let mut buf = [0u16; 520];
@@ -256,11 +345,9 @@ fn tono_actual() -> Option<(f64, f64)> {
     TONO_ON.load(Ordering::Relaxed).then(|| (f32::from_bits(TONO_H.load(Ordering::Relaxed)) as f64, f32::from_bits(TONO_S.load(Ordering::Relaxed)) as f64))
 }
 
-fn otro_color(antes: Option<(f64, f64)>, ahora: Option<(f64, f64)>) -> bool {
-    match (antes, ahora) {
-        (Some(a), Some(b)) => ((a.0 - b.0 + 540.0).rem_euclid(360.0) - 180.0).abs() > 20.0 || (a.1 - b.1).abs() > 0.3,
-        _ => antes.is_some() != ahora.is_some(),
-    }
+/// `antes`: fondo cuyo color se fijo; `visto`: el de la ultima vez que se miro.
+fn debe_muestrear_motor(antes: &str, visto: &str, ahora: &str) -> bool {
+    antes != ahora && (!antes.starts_with("motor") || visto == ahora)
 }
 
 /// Luz de un color como la percibe el ojo, de 0 a 1 (la que usan las normas de contraste).
@@ -472,7 +559,27 @@ mod pruebas {
         let (h, _) = dominante(&[vec![0xFFE0_2030; 50], vec![0xFFE0_3020; 50]].concat()).unwrap();
         assert!(h < 10.0 || h > 350.0, "{h}");
         assert!(dominante(&[0xFF80_8080; 100]).is_none() && dominante(&[]).is_none() && dominante(&[0xFF00_0000; 9]).is_none());
-        assert!(!otro_color(Some((355.0, 0.5)), Some((5.0, 0.5))) && otro_color(Some((200.0, 0.5)), Some((230.0, 0.5))) && otro_color(None, Some((1.0, 0.5))));
+    }
+
+    #[test]
+    fn el_fondo_animado_solo_muestrea_antes_de_fijarse_o_al_cambiar_de_fondo() {
+        assert!(debe_muestrear_motor("", "", "motor|a.mp4"));
+        assert!(debe_muestrear_motor("C:\\fondo.jpg|123", "", "motor|a.mp4"));
+        assert!(!debe_muestrear_motor("motor|a.mp4", "motor|a.mp4", "motor|b.mp4"), "aun no se ve el nuevo");
+        assert!(debe_muestrear_motor("motor|a.mp4", "motor|b.mp4", "motor|b.mp4"));
+        assert!(!debe_muestrear_motor("motor|a.mp4", "motor|a.mp4", "motor|a.mp4"));
+        assert!(!debe_muestrear_motor("motor", "motor", "motor"));
+    }
+
+    #[test]
+    fn extrae_el_fondo_activo_de_wallpaper_engine() {
+        let j = r#"{"other":{"file":"malo.mp4"},"usuario":{"general":{"wallpaperconfig":{"selectedwallpapers":{"Monitor0":{"file":"C:/fondos/azul.mp4"}}}}}}"#;
+        assert_eq!(extraer_fondo_motor(j).as_deref(), Some("C:/fondos/azul.mp4"));
+        let sin = r#"{"selectedwallpapers":{},"after":{"file":"fuera.mp4"}}"#;
+        assert_eq!(extraer_fondo_motor(sin), None);
+        let esc = r#"{"selectedwallpapers":{"Monitor0":{"file":"C:\\fondos\\a\/b.mp4"}}}"#;
+        assert_eq!(extraer_fondo_motor(esc).as_deref(), Some("C:\\fondos\\a/b.mp4"));
+        assert_eq!(extraer_fondo_motor(""), None);
     }
 
     /// El color de ahora del escritorio, aunque este tapado: `cargo test --release -- --ignored --nocapture color_del_escritorio`

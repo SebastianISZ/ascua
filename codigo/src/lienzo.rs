@@ -29,6 +29,8 @@ pub struct Lienzo {
     pub s: f64,
     /// true mientras se navega con el teclado: los controles enfocados dibujan su anillo.
     pub foco: bool,
+    /// true mientras se dibuja texto ajeno (escrito, copiado o nombres de archivo): se pone tal cual, sin buscarle traduccion.
+    pub crudo: bool,
     /// Fondo de vidrio ya compuesto (vacio: fondo liso).
     pub vidrio: Vec<u32>,
     fuentes: Vec<HGDIOBJ>,
@@ -66,7 +68,7 @@ impl Lienzo {
                 CreateFontW(-((px * escala).round() as i32), 0, 0, 0, peso, 0, 0, 0, 1, 4, 0, 4, 0, cara.as_ptr())
             };
             let fuentes = vec![f(14.0, 400), f(14.0, 600), f(12.0, 400), f(16.0, 600), f(26.0, 600), f(11.0, 400), f(13.0, 600), f(20.0, 600), f(44.0, 600)];
-            Some(Lienzo { dc, bmp, bits: bits as *mut u32, ancho, alto, s: escala, foco: false, vidrio: Vec::new(), fuentes })
+            Some(Lienzo { dc, bmp, bits: bits as *mut u32, ancho, alto, s: escala, foco: false, crudo: false, vidrio: Vec::new(), fuentes })
         }
     }
 
@@ -224,9 +226,47 @@ impl Lienzo {
                 let alto = self.alto_texto("g", fuente);
                 c.borrow_mut().push((x0, y, x0 + an, y + alto, t.to_string()));
             });
-            let v = w(crate::idioma::t(t));
+            let v = w(self.dicho(t));
             TextOutW(self.dc, (x * self.s).round() as i32, (y * self.s).round() as i32, v.as_ptr(), (v.len() - 1) as i32);
         }
+    }
+
+    fn dicho<'a>(&self, t: &'a str) -> &'a str {
+        if self.crudo { t } else { crate::idioma::t(t) }
+    }
+
+    /// Renglones de un texto en un ancho: de que letra a que letra va cada uno. Corta por palabras; si una no cabe, por letras.
+    pub fn renglones(&self, v: &[char], fuente: usize, ancho: f64) -> Vec<(usize, usize)> {
+        let mide = |a: usize, b: usize| self.medir(&v[a..b].iter().collect::<String>(), fuente);
+        let (mut r, mut ini, mut corte) = (Vec::new(), 0, 0); // `corte`: donde empieza la palabra de ahora
+        let mut i = 0;
+        while i < v.len() {
+            if v[i] == '\n' {
+                r.push((ini, i));
+                (ini, corte) = (i + 1, i + 1);
+            } else if v[i].is_whitespace() {
+                corte = i + 1;
+            } else if (i + 1 == v.len() || v[i + 1].is_whitespace() || i - corte >= 24 || v[i] > '\u{2E80}') && mide(ini, i + 1) > ancho {
+                if corte > ini {
+                    r.push((ini, corte));
+                    ini = corte;
+                    i = ini;
+                    continue;
+                }
+                let mut fin = ini + 1;
+                while fin < i + 1 && mide(ini, fin + 1) <= ancho {
+                    fin += 1;
+                }
+                r.push((ini, fin));
+                (ini, corte, i) = (fin, fin, fin);
+                continue;
+            } else if v[i] > '\u{2E80}' {
+                corte = i + 1; // el japones se corta entre dos letras cualesquiera
+            }
+            i += 1;
+        }
+        r.push((ini, v.len()));
+        r
     }
 
     /// Texto centrado en `cx`, medido con la fuente real.
@@ -236,7 +276,7 @@ impl Lienzo {
 
     /// Ancho de un texto con su fuente real, en unidades de diseno.
     pub fn medir(&self, t: &str, fuente: usize) -> f64 {
-        let v = w(crate::idioma::t(t));
+        let v = w(self.dicho(t));
         let mut tam = SIZE { cx: 0, cy: 0 };
         unsafe {
             SelectObject(self.dc, self.fuentes[fuente]);
@@ -257,7 +297,7 @@ impl Lienzo {
 
     /// Texto recortado con puntos suspensivos si pasa de `max` unidades de diseno.
     pub fn texto_corto(&mut self, x: f64, y: f64, t: &str, fuente: usize, c: Color, max: f64) {
-        let t = crate::idioma::t(t);
+        let t = self.dicho(t);
         let mut s = t.to_string();
         let mut n = t.chars().count();
         while n > 0 && self.medir(&s, fuente) > max {
@@ -650,7 +690,7 @@ mod pruebas {
     #[test]
     fn los_iconos_cargan_dentro_de_su_caja() {
         let ic = formas_iconos();
-        assert_eq!(ic.len(), 46);
+        assert_eq!(ic.len(), 52);
         for capas in ic {
             assert!(!capas.is_empty());
             for (opacidad, contornos) in capas {
@@ -681,6 +721,19 @@ mod pruebas {
         (0..200).for_each(|_| usar());
         let crecio = objetos() - antes;
         assert!(crecio < 100, "quedaron {crecio} objetos tras 200 usos"); // otras pruebas dibujan a la vez: margen
+    }
+
+    #[test]
+    fn los_renglones_caben_y_no_pierden_letras() {
+        let mut l = Lienzo::nuevo(40, 40, 1.0).unwrap();
+        l.crudo = true;
+        for t in ["", "hola", "una frase con varias palabras que no cabe en un renglon", "dos\n\nsaltos\n", &"x".repeat(300), &format!("corta {}", "palabralarga".repeat(9)), "ファイルは正常に保存されましたファイルは正常に保存されました"] {
+            let v: Vec<char> = t.chars().collect();
+            let r = l.renglones(&v, F_REG14, 150.0);
+            assert!(r[0].0 == 0 && r[r.len() - 1].1 == v.len(), "{t}");
+            assert!(r.windows(2).all(|p| p[1].0 == p[0].1 || p[1].0 == p[0].1 + 1 && v[p[0].1] == '\n'), "{t}: {r:?}");
+            assert!(r.iter().all(|(a, b)| l.medir(v[*a..*b].iter().collect::<String>().trim_end(), F_REG14) <= 150.0), "{t}: {r:?}");
+        }
     }
 
     #[test]

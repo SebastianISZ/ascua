@@ -1,6 +1,6 @@
 //! Isla: una pastilla flotante en el lado de la barra de tareas, con la hora, el tiempo y el microfono de un vistazo. Al
-//! pasar el raton se abre con siete paginas (controles, microfono, calendario, clima, temporizador, recordatorios y equipo)
-//! que se recorren con la rueda; plegada, la rueda cambia el volumen.
+//! pasar el raton se abre con diez paginas (controles, microfono, calendario, clima, temporizador, recordatorios, equipo,
+//! estante, portapapeles y traductor) que se recorren con la rueda; plegada, la rueda cambia el volumen.
 //! Plegada no hace nada por su cuenta: Ascua le pasa la hora en su tic y solo se redibuja si cambia lo que muestra. La musica,
 //! el sonido y el microfono se abren con ella y se sueltan al plegarse.
 
@@ -13,17 +13,18 @@ use crate::lienzo::*;
 use crate::microfono::Uso;
 use crate::musica::{Musica, Pedido, Pista};
 use crate::tema::*;
+use crate::traductor::{self, IDIOMAS};
 use crate::win::*;
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex};
 
 type Tam = (f64, f64);
 
-const ABIERTA: Tam = (448.0, 212.0);
+const ABIERTA: Tam = (410.0, 252.0);
 const VOLUMEN: Tam = (288.0, 48.0);
 const AVISO: Tam = (320.0, 56.0);
 const ALTO: f64 = 32.0;
-/// Donde acaba lo que muestra cada pagina; a la derecha van los iconos para cambiar de una a otra.
+/// Donde acaba el contenido de cada pagina.
 const DER: f64 = 390.0;
 
 const R_CUADRO: usize = 1;
@@ -33,6 +34,9 @@ const R_PASAJERO: usize = 4;
 const R_DATOS: usize = 5;
 const R_SEGUNDO: usize = 6;
 const R_PULSO: usize = 7;
+const R_TRADU: usize = 8;
+/// Pausa al escribir tras la que se traduce.
+const TRADU_MS: u32 = 600;
 const CUADRO_MS: u32 = 15;
 const ABRIR_MS: u32 = 120;
 const CERRAR_MS: u32 = 350;
@@ -54,7 +58,10 @@ pub const P_CLIMA: u8 = 3;
 pub const P_RELOJ: u8 = 4;
 pub const P_NOTAS: u8 = 5;
 pub const P_EQUIPO: u8 = 6;
-pub const PAGINAS: [(&str, u8); 7] = [("Controles", 44), ("Micrófono", 25), ("Calendario", 42), ("Clima", 35), ("Temporizador", 43), ("Recordatorios", 20), ("Equipo", 3)];
+pub const P_ESTANTE: u8 = 7;
+pub const P_PORTA: u8 = 8;
+pub const P_TRADU: u8 = 9;
+pub const PAGINAS: [(&str, u8); 10] = [("Controles", 44), ("Micrófono", 25), ("Calendario", 42), ("Clima", 35), ("Temporizador", 43), ("Recordatorios", 20), ("Equipo", 3), ("Estante", 46), ("Portapapeles", I_PORTA), ("Traductor", I_TRADU)];
 
 const I_VOLUMEN: u8 = 13;
 const I_SILENCIO: u8 = 14;
@@ -68,6 +75,11 @@ const I_SIGUIENTE: u8 = 30;
 const I_QUITAR: u8 = 32;
 const I_MUSICA: u8 = 40;
 const I_CRONO: u8 = 43;
+const I_PORTA: u8 = 47;
+const I_TRADU: u8 = 48;
+const I_FIJAR: u8 = 49;
+const I_COPIAR: u8 = 50;
+const I_CAMBIO: u8 = 51;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Boton {
@@ -97,6 +109,24 @@ pub enum Boton {
     Anadir,
     Quitar(usize),
     VerMas,
+    EstantePegar,
+    EstanteAbrir(usize),
+    EstanteQuitar(usize),
+    EstanteLimpiar,
+    PortaCapturar,
+    PortaCopiar(usize),
+    PortaQuitar(usize),
+    PortaLimpiar,
+    PortaTraducir(usize),
+    Fijar,
+    TraduOrigen,
+    TraduDestino,
+    TraduCambiar,
+    TraduPegar,
+    TraduCopiar,
+    TraduLimpiar,
+    TraduEncender,
+    TraduApagar,
 }
 
 pub struct Zona {
@@ -130,6 +160,7 @@ struct Pasajero {
 enum Respuesta {
     Ciudad(Option<Option<Ciudad>>),
     Tiempo(Option<Tiempo>),
+    Traduccion(traductor::Encargo, Result<traductor::Resultado, traductor::Fallo>),
 }
 
 /// Donde va y si toca verla.
@@ -171,6 +202,8 @@ pub struct Isla {
     pub abierta: bool,
     /// Abierta con el teclado o escribiendo: no se pliega al salir el raton.
     fija: bool,
+    /// Fijada por el usuario (chincheta): no se cierra ni al perder el foco mientras copia o toma capturas.
+    pin: bool,
     pub pagina: u8,
     zonas: Vec<Zona>,
     res: Option<Boton>,
@@ -200,6 +233,11 @@ pub struct Isla {
     primera: usize,
     /// None hasta la primera lectura.
     equipo: Option<Equipo>,
+    estante: crate::estante::Estante,
+    porta: crate::portapapeles::Historial,
+    tradu: traductor::Estado,
+    /// Primer renglon que se ve de la traduccion.
+    sube: usize,
 }
 
 /// Lo que se dibuja, y donde se puede pulsar.
@@ -267,6 +305,7 @@ impl Pluma<'_> {
             self.l.texto_corto(x + 14.0, ty, pista, F_REG14, TENUE(), w - 28.0);
         }
         // Lo que no cabe se va por la izquierda: siempre se ve donde se escribe.
+        self.l.crudo = true;
         let v: Vec<char> = texto.chars().collect();
         let mut ini = 0;
         let ancho = |l: &Lienzo, a: usize, b: usize| if a < b { l.medir(&v[a..b].iter().collect::<String>().replace(' ', "\u{a0}"), F_REG14) } else { 0.0 };
@@ -284,9 +323,53 @@ impl Pluma<'_> {
             let cx = x + 14.0 + ancho(self.l, ini, cursor);
             self.l.rrect(cx, y + h / 2.0 - 9.0, 1.5, 18.0, 0.7, ACENTO_TXT(), 1.0);
         }
+        self.l.crudo = false;
         self.z.push(Zona { x, y, w, h, b: Boton::Campo });
     }
+
+    /// Texto ajeno en una linea: se pone tal cual, sin buscarle traduccion.
+    fn ajeno(&mut self, x: f64, y: f64, texto: &str, fuente: usize, c: Color, max: f64) {
+        self.l.crudo = true;
+        self.l.texto_corto(x, y, texto, fuente, c, max);
+        self.l.crudo = false;
+    }
+
+    /// Fila de una lista que se puede pulsar.
+    fn fila(&mut self, y: f64, w: f64, b: Boton) {
+        self.ficha(20.0, y, 370.0, 32.0, 10.0);
+        if self.res == Some(b) {
+            self.l.rrect(20.0, y, w, 32.0, 10.0, CARBON(), 0.08);
+        }
+        self.zona((20.0, y, w, 32.0), 10.0, b);
+    }
+
+    /// Los tres renglones que se ven de un texto largo, desde `sube`.
+    fn parrafo(&mut self, y: f64, v: &[char], r: &[(usize, usize)], sube: usize, c: Color) {
+        self.l.crudo = true;
+        for (i, (a, b)) in r.iter().skip(sube).take(RENGLONES).enumerate() {
+            let t: String = v[*a..*b].iter().collect();
+            if !t.trim().is_empty() {
+                self.l.texto(TX, y + ALTO_R * i as f64, &t, F_REG14, c, false);
+            }
+        }
+        self.l.crudo = false;
+        // Marca al lado: cuanto hay y por donde va.
+        if r.len() > RENGLONES {
+            let (alto, n) = (ALTO_R * RENGLONES as f64, r.len() as f64);
+            self.l.rrect(TX + TW + 3.0, y + alto * sube as f64 / n, 2.5, alto * RENGLONES as f64 / n, 1.2, c, 0.45);
+        }
+    }
 }
+
+/// Textos del traductor: donde empiezan, su ancho, el alto de un renglon y cuantos se ven.
+const TX: f64 = 32.0;
+const TW: f64 = 312.0;
+const ALTO_R: f64 = 18.0;
+const RENGLONES: usize = 3;
+const Y_ESCRITO: f64 = 57.0;
+
+/// Avisos que cuentan algo que salio bien: no van en rojo.
+const BIEN: [&str; 3] = ["Copiado", "Captura guardada", "Archivos guardados"];
 
 fn color_de(k: u8) -> Color {
     match k {
@@ -344,7 +427,7 @@ impl Isla {
 
     fn de(hwnd: HWND, esc: f64, agenda: Agenda) -> Isla {
         let cero = (ALTO, ALTO);
-        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None }
+        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
     }
 
     // ---- lo que le cuenta Ascua ----
@@ -468,6 +551,7 @@ impl Isla {
         (self.abierta, self.fija, self.arrastre) = (false, false, false);
         (self.res, self.foco) = (None, None);
         (self.sonido, self.micro, self.musica, self.equipo) = (None, None, None, None);
+        self.pin = false;
         self.zonas.clear();
         self.campo.clear();
         self.cursor = 0;
@@ -494,6 +578,10 @@ impl Isla {
         }
         self.primera = 0;
         self.fallo = "";
+        if self.pagina == P_TRADU && self.campo != self.tradu.ahora.texto {
+            self.campo = self.tradu.ahora.texto.clone();
+            self.cursor = self.campo.chars().count();
+        }
     }
 
     unsafe fn ir_a(&mut self, p: u8) {
@@ -547,8 +635,118 @@ impl Isla {
                     self.buscando = false;
                     self.fallo = if r.is_none() { "No hay conexión a internet" } else { "No conozco esa ciudad. Prueba con otra cercana." };
                 }
+                Respuesta::Traduccion(de, r) => {
+                    let otra = self.tradu.llego(de, r);
+                    self.sube = 0;
+                    if otra {
+                        self.traducir(false);
+                    }
+                }
             }
         }
+    }
+
+    // ---- traductor ----
+
+    /// Pide la traduccion de lo escrito, si se encendio y hace falta.
+    unsafe fn traducir(&mut self, a_mano: bool) {
+        KillTimer(self.hwnd, R_TRADU);
+        if !self.agenda.traductor {
+            return;
+        }
+        if let Some((e, pista)) = self.tradu.toca(a_mano) {
+            let cache = self.tradu.cache.clone();
+            self.en_otro_hilo(move || {
+                let r = traductor::traducir(&e.texto, IDIOMAS[e.origen as usize].0, IDIOMAS[e.destino as usize].0, pista, &cache);
+                Respuesta::Traduccion(e, r)
+            });
+        }
+    }
+
+    /// Cambio el campo de texto. En el traductor, se traduce en cuanto se deja de teclear un momento.
+    unsafe fn cambio_campo(&mut self) {
+        if self.pagina == P_TRADU {
+            self.tradu.ahora.texto = self.campo.clone();
+            if self.campo.trim().is_empty() {
+                self.traducir(false); // nada que pedir: limpia la traduccion
+            } else {
+                SetTimer(self.hwnd, R_TRADU, TRADU_MS, null_mut());
+            }
+        }
+    }
+
+    /// Pone un texto entero en el traductor y lo traduce ya.
+    unsafe fn poner_texto(&mut self, t: &str) {
+        self.campo = t.chars().filter(|c| *c == '\n' || !c.is_control()).take(traductor::MAX_TEXTO).collect();
+        self.cursor = self.campo.chars().count();
+        self.tradu.ahora.texto = self.campo.clone();
+        self.traducir(true);
+    }
+
+    /// Escribe en el campo lo que hay en el portapapeles, donde esta el cursor.
+    unsafe fn pegar_en_campo(&mut self) {
+        self.fallo = "";
+        let Some((t, cortado)) = crate::portapapeles::leer_texto(8192) else {
+            self.fallo = "No hay texto copiado";
+            return;
+        };
+        let antes = self.campo.chars().count();
+        let varias = self.pagina == P_TRADU;
+        let t: Vec<char> = t.replace("\r\n", "\n").chars().map(|c| if c == '\t' || c == '\r' || c == '\n' && !varias { ' ' } else { c }).filter(|c| *c == '\n' || !c.is_control()).collect();
+        let caben = self.tope().saturating_sub(antes);
+        let mut v: Vec<char> = self.campo.chars().collect();
+        let n = t.len().min(caben);
+        v.splice(self.cursor..self.cursor, t[..n].iter().copied());
+        self.cursor += n;
+        self.campo = v.into_iter().collect();
+        if cortado || n < t.len() {
+            self.fallo = "No cabe entero: se recortó";
+        }
+        self.cambio_campo();
+        if varias {
+            self.traducir(true);
+        }
+    }
+
+    fn tope(&self) -> usize {
+        if self.pagina == P_TRADU { traductor::MAX_TEXTO } else { agenda::LETRAS }
+    }
+
+    /// Letras y renglones de lo escrito, y el primero que se ve: siempre a la vista el del cursor.
+    fn escrito(&self, l: &mut Lienzo) -> (Vec<char>, Vec<(usize, usize)>, usize, usize) {
+        let v: Vec<char> = self.campo.chars().collect();
+        l.crudo = true;
+        let r = l.renglones(&v, F_REG14, TW);
+        l.crudo = false;
+        let k = r.iter().rposition(|x| x.0 <= self.cursor).unwrap_or(0);
+        (v, r, k, (k + 1).saturating_sub(RENGLONES))
+    }
+
+    /// Letra del renglon `k` mas cercana a `x`.
+    fn letra_en(l: &mut Lienzo, v: &[char], (a, b): (usize, usize), x: f64) -> usize {
+        l.crudo = true;
+        let ancho = |n: usize| l.medir(&v[a..n].iter().collect::<String>(), F_REG14);
+        // El hueco del final de un renglon cortado ya es del siguiente.
+        let b = if b < v.len() && b > a && v[b - 1] == ' ' { b - 1 } else { b };
+        let r = (a..=b).min_by(|p, q| (ancho(*p) - x).abs().total_cmp(&(ancho(*q) - x).abs())).unwrap_or(a);
+        l.crudo = false;
+        r
+    }
+
+    /// Lleva el cursor al renglon de arriba o de abajo, o a donde se pulso.
+    fn mover_cursor(&mut self, a: Result<bool, (f64, f64)>) {
+        let Some(mut l) = self.l.take() else { return };
+        let (v, r, k, primero) = self.escrito(&mut l);
+        let (k, x) = match a {
+            Ok(arriba) => {
+                l.crudo = true;
+                let x = l.medir(&v[r[k].0..self.cursor].iter().collect::<String>(), F_REG14);
+                (if arriba { k.saturating_sub(1) } else { (k + 1).min(r.len() - 1) }, x)
+            }
+            Err((x, y)) => ((primero + ((y - Y_ESCRITO) / ALTO_R).max(0.0) as usize).min(r.len() - 1), x - TX),
+        };
+        self.cursor = Self::letra_en(&mut l, &v, r[k], x);
+        self.l = Some(l);
     }
 
     // ---- dibujo ----
@@ -610,7 +808,7 @@ impl Isla {
     }
 
     fn clave_abierta(&self) -> String {
-        let comun = format!("{}{:?}{:?}{}{}", self.pagina, self.res, self.foco, FONDO(), ACENTO());
+        let comun = format!("{}{}{:?}{:?}{}{}", self.pagina, self.pin, self.res, self.foco, FONDO(), ACENTO());
         let suyo = match self.pagina {
             P_CONTROLES => format!("{:?}{:?}{:?}{}{:?}", self.rueda.map(|r| r.0), self.sonido.as_ref().map(|s| (s.vol, s.mudo, s.hay())), self.uso, self.nivel, self.pista().map(|p| (p.titulo.clone(), p.artista.clone(), p.suena, p.va(unsafe { GetTickCount64() }) / 1000, p.caratula.is_some()))),
             P_MICRO => format!("{:?}{}", self.micro.as_ref().map(|m| (m.mudo, m.dispositivo.clone(), m.canales.iter().map(|c| (c.nombre.clone(), c.mudo)).collect::<Vec<_>>())), self.nivel),
@@ -618,6 +816,9 @@ impl Isla {
             P_CLIMA => format!("{:?}{:?}{}{}{}{}", self.tiempo, self.agenda.ciudad, self.campo, self.cursor, self.buscando, self.fallo),
             P_RELOJ => format!("{:?}{}", self.reloj.marcha, agenda::reloj(self.reloj.resta(unsafe { GetTickCount64() }))),
             P_NOTAS => format!("{}{}{}{:?}{}{}{}", self.campo, self.cursor, self.nota, self.agenda.lista, self.primera, self.fallo, agenda::ahora()),
+            P_ESTANTE => format!("{:?}{}{}", self.estante.items, self.primera, self.fallo),
+            P_PORTA => format!("{:?}{}{}", self.porta.items, self.primera, self.fallo),
+            P_TRADU => format!("{}{}{}{:?}{}{:?}{}{:?}{}", self.agenda.traductor, self.campo, self.cursor, (self.tradu.ahora.origen, self.tradu.ahora.destino), self.tradu.salida, self.tradu.detectado, self.tradu.esperando, self.tradu.fallo, self.sube) + self.fallo,
             _ => format!("{:?}", self.equipo.map(|q| [q.cpu, q.grados, q.memoria, q.gpu, q.disco, q.red / 104_857.6].map(|v| v.round()))),
         };
         comun + &suyo
@@ -683,18 +884,44 @@ impl Isla {
             P_CLIMA => self.pagina_clima(p),
             P_RELOJ => self.temporizador(p),
             P_NOTAS => self.recordatorios(p),
+            P_ESTANTE => self.pagina_estante(p),
+            P_PORTA => self.pagina_porta(p),
+            P_TRADU => self.pagina_tradu(p),
             _ => self.pagina_equipo(p),
         }
-        for (i, (_, icono)) in PAGINAS.iter().enumerate() {
-            let (b, y, sel) = (Boton::Pagina(i as u8), 15.0 + 26.0 * i as f64, self.pagina == i as u8);
+        // Las diez paginas, abajo, y la chincheta aparte (Figma 79:1344 y 79:1757).
+        p.ficha(20.0, 208.0, 332.0, 32.0, 16.0);
+        let mut rotulo = None;
+        for (i, (nombre, icono)) in PAGINAS.iter().enumerate() {
+            let (b, x, sel) = (Boton::Pagina(i as u8), 20.0 + 33.2 * i as f64, self.pagina == i as u8);
             if sel {
-                p.l.rrect(402.0, y, 34.0, 26.0, 13.0, ACENTO(), 0.24);
+                p.l.rrect(x + 1.0, 210.0, 31.2, 28.0, 14.0, ACENTO(), 0.24);
             } else if p.res == Some(b) {
-                p.l.rrect(402.0, y, 34.0, 26.0, 13.0, CARBON(), 0.10);
+                p.l.rrect(x + 1.0, 210.0, 31.2, 28.0, 14.0, CARBON(), 0.10);
             }
             let icono = if i as u8 == P_CLIMA { self.tiempo.map_or(*icono, |t| clima::que(t.codigo, t.dia).1) } else { *icono };
-            p.l.icono_de(icono, 410.5, y + 4.5, 17.0, if sel { ACENTO_TXT() } else { TENUE() });
-            p.zona((402.0, y, 34.0, 26.0), 13.0, b);
+            p.l.icono_de(icono, x + 8.1, 215.5, 17.0, if sel { ACENTO_TXT() } else { SEC() });
+            p.zona((x + 1.0, 210.0, 31.2, 28.0), 14.0, b);
+            if p.res == Some(b) || p.foco == Some(b) {
+                rotulo = Some((*nombre, x + 16.6));
+            }
+        }
+        let b = Boton::Fijar;
+        p.l.rrect(358.0, 208.0, 32.0, 32.0, 16.0, if self.pin { ACENTO() } else { TARJ() }, 1.0);
+        if p.res == Some(b) {
+            p.l.rrect(358.0, 208.0, 32.0, 32.0, 16.0, if self.pin { 0xFF_FFFF } else { CARBON() }, if self.pin { 0.18 } else { 0.10 });
+        }
+        p.l.icono_de(I_FIJAR, 365.5, 215.5, 17.0, if self.pin { CARBON_FIJO } else { SEC() });
+        p.zona((358.0, 208.0, 32.0, 32.0), 16.0, b);
+        if p.res == Some(b) || p.foco == Some(b) {
+            rotulo = Some((if self.pin { "Soltar" } else { "Dejar abierta" }, 374.0));
+        }
+        // El nombre de la que se senala: los iconos solos no bastan.
+        if let Some((nombre, cx)) = rotulo {
+            let w = p.l.medir(nombre, F_REG12) + 20.0;
+            let x = (cx - w / 2.0).clamp(12.0, 398.0 - w);
+            p.l.rrect(x, 179.0, w, 24.0, 12.0, TEXTO(), 1.0);
+            p.l.texto(x + 10.0, 183.0, nombre, F_REG12, FONDO(), false);
         }
     }
 
@@ -974,6 +1201,140 @@ impl Isla {
         }
     }
 
+    /// Titulo, linea de debajo (o el ultimo aviso) y los dos botones de una lista.
+    fn cabecera(&self, p: &mut Pluma, titulo: &str, debajo: &str, (hacer, poner): (&str, Boton), vaciar: Option<Boton>) {
+        p.l.texto(20.0, 12.0, titulo, F_SEMI14, TEXTO(), false);
+        let (texto, c) = if self.fallo.is_empty() { (debajo, SEC()) } else { (self.fallo, if BIEN.contains(&self.fallo) { USO() } else { MUDO() }) };
+        p.l.texto_corto(20.0, 32.0, texto, F_REG12, c, if vaciar.is_some() { 192.0 } else { 280.0 });
+        if let Some(b) = vaciar {
+            p.boton((222.0, 14.0, 78.0, 32.0), "Vaciar", false, b);
+        }
+        p.boton((308.0, 14.0, 82.0, 32.0), hacer, true, poner);
+    }
+
+    /// Que elementos de una lista de `n` se ven: cuatro, o tres y el boton para seguir.
+    fn tanda(&self, n: usize) -> std::ops::Range<usize> {
+        if n <= 4 { 0..n } else { self.primera..(self.primera + 3).min(n) }
+    }
+
+    fn ver_mas(&self, p: &mut Pluma, n: usize) {
+        if n > 4 {
+            let quedan = n.saturating_sub(self.primera + 3);
+            let texto = if quedan > 0 { t("Ver {n} más").replace("{n}", &quedan.to_string()) } else { t("Volver al primero").to_string() };
+            p.boton((20.0, 165.0, 370.0, 32.0), &texto, false, Boton::VerMas);
+        }
+    }
+
+    fn vacia(&self, p: &mut Pluma, icono: u8, a: &str, b: &str) {
+        p.ficha(20.0, 54.0, 370.0, 143.0, 16.0);
+        p.sello(icono, 183.0, 70.0, 44.0, 14.0, ACENTO_TXT());
+        p.l.texto_centrado(205.0, 126.0, a, F_SEMI14, TEXTO());
+        p.l.texto_centrado(205.0, 148.0, b, F_REG12, SEC());
+    }
+
+    fn pagina_estante(&self, p: &mut Pluma) {
+        let n = self.estante.items.len();
+        let debajo = t("{n} de {m} guardados").replace("{n}", &n.to_string()).replace("{m}", &crate::estante::MAX_ARCHIVOS.to_string());
+        self.cabecera(p, "Estante", &debajo, ("Pegar", Boton::EstantePegar), (n > 0).then_some(Boton::EstanteLimpiar));
+        if n == 0 {
+            return self.vacia(p, 46, "Archivos y capturas a mano", "Cópialos en cualquier sitio y pulsa Pegar");
+        }
+        for (k, i) in self.tanda(n).enumerate() {
+            let y = 54.0 + 37.0 * k as f64;
+            p.fila(y, 334.0, Boton::EstanteAbrir(i));
+            p.ajeno(32.0, y + 7.0, crate::estante::nombre(&self.estante.items[i]), F_SEMI13, TEXTO(), 312.0);
+            p.icono(I_QUITAR, (357.0, y + 2.0, 30.0, 28.0), SEC(), Boton::EstanteQuitar(i));
+        }
+        self.ver_mas(p, n);
+    }
+
+    fn pagina_porta(&self, p: &mut Pluma) {
+        let n = self.porta.items.len();
+        let debajo = t("{n} de {m}. Se borra al salir").replace("{n}", &n.to_string()).replace("{m}", &crate::portapapeles::MAX_TEXTOS.to_string());
+        self.cabecera(p, "Portapapeles", &debajo, ("Guardar", Boton::PortaCapturar), (n > 0).then_some(Boton::PortaLimpiar));
+        if n == 0 {
+            return self.vacia(p, I_PORTA, "Guarda lo que copias", "Copia un texto y pulsa Guardar. Solo queda en memoria");
+        }
+        for (k, i) in self.tanda(n).enumerate() {
+            let y = 54.0 + 37.0 * k as f64;
+            p.fila(y, 302.0, Boton::PortaCopiar(i));
+            p.ajeno(32.0, y + 8.0, &crate::portapapeles::resumen(&self.porta.items[i]), F_REG12, TEXTO(), 280.0);
+            p.icono(I_TRADU, (325.0, y + 2.0, 30.0, 28.0), ACENTO_TXT(), Boton::PortaTraducir(i));
+            p.icono(I_QUITAR, (357.0, y + 2.0, 30.0, 28.0), SEC(), Boton::PortaQuitar(i));
+        }
+        self.ver_mas(p, n);
+    }
+
+    fn pagina_tradu(&self, p: &mut Pluma) {
+        if !self.agenda.traductor {
+            p.l.texto(20.0, 16.0, "Traductor", F_SEMI16, TEXTO(), false);
+            for (i, x) in ["Viene apagado. Lo que escribas o pegues aquí se envía a", "MyMemory, un servicio gratuito y sin cuenta que guarda", "los textos que recibe."].iter().enumerate() {
+                p.l.texto(20.0, 44.0 + 17.0 * i as f64, x, F_REG12, SEC(), false);
+            }
+            p.l.texto(20.0, 103.0, "No escribas contraseñas ni datos privados.", F_SEMI13, TEXTO(), false);
+            p.boton((20.0, 138.0, 190.0, 36.0), "Encender traductor", true, Boton::TraduEncender);
+            return;
+        }
+        let e = &self.tradu;
+        let de = match (e.ahora.origen, e.detectado.as_deref()) {
+            (0, Some(d)) => format!("{}: {}", t("Detectar"), traductor::nombre(d)),
+            (i, _) => t(IDIOMAS[i as usize].1).to_string(),
+        };
+        p.boton((20.0, 14.0, 162.0, 30.0), &de, false, Boton::TraduOrigen);
+        p.l.rrect(188.0, 14.0, 34.0, 30.0, 10.0, PISTA(), 1.0);
+        if p.res == Some(Boton::TraduCambiar) {
+            p.l.rrect(188.0, 14.0, 34.0, 30.0, 10.0, CARBON(), 0.10);
+        }
+        p.l.icono_de(I_CAMBIO, 196.0, 20.0, 18.0, TEXTO());
+        p.zona((188.0, 14.0, 34.0, 30.0), 10.0, Boton::TraduCambiar);
+        p.boton((228.0, 14.0, 162.0, 30.0), IDIOMAS[e.ahora.destino as usize].1, true, Boton::TraduDestino);
+        // Lo escrito
+        let activo = p.foco == Some(Boton::Campo);
+        p.ficha(20.0, 51.0, 370.0, 66.0, 14.0);
+        p.l.contorno(20.0, 51.0, 370.0, 66.0, 14.0, if activo { ACENTO() } else { BORDE() }, if activo { 2.0 } else { 1.0 });
+        p.z.push(Zona { x: 20.0, y: 51.0, w: 332.0, h: 66.0, b: Boton::Campo });
+        let (v, r, k, primero) = self.escrito(p.l);
+        if v.is_empty() {
+            p.l.texto_corto(TX, Y_ESCRITO, "Escribe o pega un texto", F_REG14, TENUE(), TW);
+        }
+        p.parrafo(Y_ESCRITO, &v, &r, primero, TEXTO());
+        if activo {
+            p.l.crudo = true;
+            let x = TX + p.l.medir(&v[r[k].0..self.cursor.min(v.len())].iter().collect::<String>(), F_REG14);
+            p.l.crudo = false;
+            p.l.rrect(x.min(TX + TW), Y_ESCRITO + ALTO_R * (k - primero) as f64 + 1.0, 1.5, 17.0, 0.7, ACENTO_TXT(), 1.0);
+        }
+        p.icono(I_PORTA, (356.0, 55.0, 28.0, 28.0), SEC(), Boton::TraduPegar);
+        if !v.is_empty() {
+            p.icono(I_QUITAR, (356.0, 85.0, 28.0, 28.0), SEC(), Boton::TraduLimpiar);
+        }
+        // La traduccion: la anterior se queda, mas tenue, hasta que llega la nueva
+        p.l.rrect(20.0, 123.0, 370.0, 62.0, 14.0, ACENTO(), 0.16);
+        if let Some(f) = e.fallo {
+            p.l.texto_corto(TX, 145.0, f.texto(), F_REG14, MUDO(), TW);
+        } else if e.salida.is_empty() {
+            p.l.texto_corto(TX, 127.0, if e.esperando { "Traduciendo…" } else { "La traducción aparece mientras escribes" }, F_REG14, SEC(), TW);
+        } else {
+            let (v, r) = self.traducido(p.l);
+            p.parrafo(127.0, &v, &r, self.sube.min(r.len().saturating_sub(RENGLONES)), if e.esperando { SEC() } else { TEXTO() });
+            p.icono(I_COPIAR, (356.0, 127.0, 28.0, 28.0), ACENTO_TXT(), Boton::TraduCopiar);
+        }
+        let (texto, c) = if self.fallo.is_empty() { ("MyMemory, en línea", SEC()) } else { (self.fallo, if BIEN.contains(&self.fallo) { USO() } else { MUDO() }) };
+        p.l.texto_corto(20.0, 188.0, texto, F_REG11, c, 250.0);
+        let w = p.l.medir("Apagar", F_REG11) + 12.0;
+        let b = Boton::TraduApagar;
+        p.l.texto(390.0, 188.0, "Apagar", F_REG11, if p.res == Some(b) { TEXTO() } else { ACENTO_TXT() }, true);
+        p.zona((390.0 - w, 186.0, w, 20.0), 6.0, b);
+    }
+
+    fn traducido(&self, l: &mut Lienzo) -> (Vec<char>, Vec<(usize, usize)>) {
+        let v: Vec<char> = self.tradu.salida.chars().collect();
+        l.crudo = true;
+        let r = l.renglones(&v, F_REG14, TW);
+        l.crudo = false;
+        (v, r)
+    }
+
     fn pagina_equipo(&self, p: &mut Pluma) {
         let Some(q) = self.equipo else {
             return p.l.texto_centrado(205.0, 96.0, "Leyendo el equipo…", F_REG14, SEC());
@@ -1050,7 +1411,9 @@ impl Isla {
         match b {
             Boton::Pagina(p) => {
                 self.ir_a(p);
-                if self.foco.is_some() {
+                if p == P_TRADU && self.agenda.traductor {
+                    self.escribir(); // listo para teclear
+                } else if self.foco.is_some() {
                     self.foco = Some(b);
                 }
             }
@@ -1159,9 +1522,136 @@ impl Isla {
                     }
                 }
             }
-            Boton::VerMas => self.primera = if self.primera + 2 >= self.agenda.lista.len() { 0 } else { self.primera + 2 },
+            Boton::VerMas => {
+                let (paso, n) = match self.pagina {
+                    P_ESTANTE => (3, self.estante.items.len()),
+                    P_PORTA => (3, self.porta.items.len()),
+                    _ => (2, self.agenda.lista.len()),
+                };
+                self.primera = if self.primera + paso >= n { 0 } else { self.primera + paso };
+            }
+            Boton::EstantePegar => {
+                let rutas = crate::estante::pegar_desde_portapapeles();
+                if !rutas.is_empty() {
+                    self.cambiar_estante(|e| rutas.iter().rev().for_each(|r| _ = e.agregar(r)));
+                    self.dicho("Archivos guardados");
+                } else {
+                    match crate::estante::pegar_imagen_desde_portapapeles() {
+                        Some(Some(img)) => {
+                            self.cambiar_estante(|e| _ = e.agregar(&img));
+                            self.dicho("Captura guardada");
+                        }
+                        Some(None) => self.fallo = "No se pudo guardar la captura",
+                        None => self.fallo = "No hay archivos ni capturas",
+                    }
+                }
+                self.primera = 0;
+            }
+            Boton::EstanteAbrir(i) => {
+                self.fallo = if self.estante.items.get(i).map_or(true, |r| crate::estante::abrir(r)) { "" } else { "No se pudo abrir: ¿sigue ahí?" };
+            }
+            Boton::EstanteQuitar(i) => self.cambiar_estante(|e| _ = e.quitar(i)),
+            Boton::EstanteLimpiar => self.cambiar_estante(|e| _ = e.limpiar()),
+            Boton::PortaCapturar => {
+                self.fallo = match crate::portapapeles::leer_texto(crate::portapapeles::MAX_BYTES) {
+                    None => "No hay texto copiado",
+                    Some((t, cortado)) if cortado || t.len() > crate::portapapeles::MAX_BYTES => "Ese texto es demasiado largo",
+                    Some((t, _)) => {
+                        self.porta.anotar(&t);
+                        ""
+                    }
+                };
+                self.primera = 0;
+            }
+            Boton::PortaCopiar(i) => {
+                if let Some(t) = self.porta.items.get(i) {
+                    self.fallo = if crate::portapapeles::copiar_texto(self.hwnd, t) { "Copiado" } else { "No se pudo copiar" };
+                }
+            }
+            Boton::PortaQuitar(i) => {
+                self.porta.quitar(i);
+                self.recolocar(self.porta.items.len());
+            }
+            Boton::PortaLimpiar => {
+                self.porta.limpiar();
+                (self.fallo, self.primera) = ("", 0);
+            }
+            Boton::PortaTraducir(i) => {
+                if let Some(t) = self.porta.items.get(i).cloned() {
+                    self.ir_a(P_TRADU);
+                    self.poner_texto(&t);
+                }
+            }
+            Boton::Fijar => self.pin = !self.pin,
+            Boton::TraduOrigen | Boton::TraduDestino => self.girar_idioma(b == Boton::TraduOrigen, true),
+            Boton::TraduCambiar => {
+                self.tradu.intercambiar();
+                let t = self.tradu.ahora.texto.clone();
+                self.poner_texto(&t);
+            }
+            Boton::TraduPegar => {
+                self.pegar_en_campo();
+                self.escribir();
+            }
+            Boton::TraduCopiar => {
+                if !self.tradu.salida.is_empty() {
+                    self.fallo = if crate::portapapeles::copiar_texto(self.hwnd, &self.tradu.salida) { "Copiado" } else { "No se pudo copiar" };
+                }
+            }
+            Boton::TraduLimpiar => {
+                self.fallo = "";
+                self.poner_texto("");
+                self.escribir();
+            }
+            Boton::TraduEncender => {
+                self.agenda.traductor = true;
+                self.agenda.guardar();
+                self.escribir();
+                self.traducir(true); // por si venia un texto del portapapeles
+            }
+            Boton::TraduApagar => {
+                self.agenda.traductor = false;
+                self.agenda.guardar();
+                self.tradu = traductor::Estado::nuevo(self.tradu.ahora.destino);
+                self.campo.clear();
+                (self.cursor, self.foco) = (0, None);
+                KillTimer(self.hwnd, R_TRADU);
+            }
         }
         pide
+    }
+
+    /// Cambia el estante, lo guarda y recoge las capturas que se quedaron fuera.
+    unsafe fn cambiar_estante(&mut self, f: impl FnOnce(&mut crate::estante::Estante)) {
+        let antes = self.estante.items.clone();
+        self.fallo = "";
+        f(&mut self.estante);
+        if antes != self.estante.items {
+            if self.estante.guardar() {
+                crate::estante::recoger(&antes, &self.estante.items);
+            } else {
+                self.fallo = "No se pudo guardar en el disco.";
+            }
+        }
+        self.recolocar(self.estante.items.len());
+    }
+
+    /// Aviso de que algo salio bien, si no hay uno peor.
+    fn dicho(&mut self, s: &'static str) {
+        if self.fallo.is_empty() {
+            self.fallo = s;
+        }
+    }
+
+    /// Tras quitar algo de una lista: que la tanda que se ve no quede vacia.
+    fn recolocar(&mut self, n: usize) {
+        self.primera = if n <= 4 { 0 } else { self.primera.min(n - 1) / 3 * 3 };
+    }
+
+    unsafe fn girar_idioma(&mut self, origen: bool, adelante: bool) {
+        if origen { self.tradu.otro_origen(adelante) } else { self.tradu.otro_destino(adelante) }
+        // Al pasar por varios idiomas solo se pide el ultimo.
+        SetTimer(self.hwnd, R_TRADU, TRADU_MS, null_mut());
     }
 
     fn mover_nota(&mut self, d: i64) {
@@ -1205,6 +1695,7 @@ impl Isla {
             VK_DELETE if self.cursor < n => {
                 self.campo = self.campo.chars().enumerate().filter(|(i, _)| *i != self.cursor).map(|c| c.1).collect();
             }
+            VK_UP | VK_DOWN if self.pagina == P_TRADU => self.mover_cursor(Ok(k == VK_UP)),
             VK_DELETE | VK_SPACE | VK_BACK => {}
             _ => return false,
         }
@@ -1218,7 +1709,18 @@ impl Isla {
                 self.cursor -= 1;
                 v.remove(self.cursor);
             }
-            Some(c) if !c.is_control() && v.len() < agenda::LETRAS => {
+            // Ctrl + Retroceso: la palabra entera
+            Some('\u{7F}') if self.cursor > 0 => {
+                let fin = self.cursor;
+                while self.cursor > 0 && v[self.cursor - 1].is_whitespace() {
+                    self.cursor -= 1;
+                }
+                while self.cursor > 0 && !v[self.cursor - 1].is_whitespace() {
+                    self.cursor -= 1;
+                }
+                v.drain(self.cursor..fin);
+            }
+            Some(c) if !c.is_control() && v.len() < self.tope() => {
                 v.insert(self.cursor, c);
                 self.cursor += 1;
             }
@@ -1226,6 +1728,17 @@ impl Isla {
         }
         self.campo = v.into_iter().collect();
         self.fallo = "";
+    }
+
+    /// Rueda sobre los textos del traductor: los recorre.
+    fn rodar(&mut self, arriba: bool, escrito: bool) {
+        if escrito {
+            self.mover_cursor(Ok(arriba));
+        } else if let Some(mut l) = self.l.take() {
+            let tope = self.traducido(&mut l).1.len().saturating_sub(RENGLONES);
+            self.sube = if arriba { self.sube.min(tope).saturating_sub(1) } else { (self.sube + 1).min(tope) };
+            self.l = Some(l);
+        }
     }
 
     unsafe fn raton_dentro(&self) -> bool {
@@ -1248,12 +1761,12 @@ impl Isla {
                     }
                     R_ABRIR => self.abrir(None, false),
                     R_CERRAR => {
-                        if !self.fija && !self.arrastre && !self.raton_dentro() {
+                        if !self.fija && !self.pin && !self.arrastre && !self.raton_dentro() {
                             self.cerrar();
                         }
                         KillTimer(self.hwnd, R_CERRAR);
                         // Con el raton en el aire alrededor no llega otro aviso de salida: se vuelve a mirar.
-                        if self.abierta && !self.fija {
+                        if self.abierta && !self.fija && !self.pin {
                             SetTimer(self.hwnd, R_CERRAR, CERRAR_MS, null_mut());
                         }
                     }
@@ -1267,6 +1780,7 @@ impl Isla {
                             self.sonido.iter_mut().chain(self.micro.iter_mut()).for_each(|a| a.leer());
                         }
                     }
+                    R_TRADU => self.traducir(false),
                     R_PULSO => {
                         let v = self.micro.as_ref().filter(|m| !m.mudo && !m.canales.is_empty()).map_or(0.0, |m| (1..=m.canales.len()).map(|i| m.pico(i)).fold(m.pico(0), f32::max));
                         // La voz llena poco la escala: se reparte en decibelios, de -48 a -6.
@@ -1278,7 +1792,13 @@ impl Isla {
             }
             MSG_MUSICA => {}
             MSG_TIEMPO => self.recibir(),
-            WM_ACTIVATE if (wp & 0xFFFF) == 0 => self.cerrar(),
+            WM_ACTIVATE if (wp & 0xFFFF) == 0 => {
+                if self.pin {
+                    (self.fija, self.foco) = (false, None); // sigue abierta, pero ya no recibe el teclado
+                } else {
+                    self.cerrar();
+                }
+            }
             WM_MOUSEMOVE => {
                 if punto == self.raton && self.foco.is_some() {
                     return Some(Pide::Nada);
@@ -1321,7 +1841,14 @@ impl Isla {
                         self.poner_nivel(punto.0);
                     } else {
                         pide = self.activar(b);
+                        if b == Boton::Campo && self.pagina == P_TRADU {
+                            self.mover_cursor(Err(punto));
+                        }
                     }
+                }
+                // Para que Ctrl + V llegue aqui y no a la ventana de antes.
+                if self.abierta && matches!(self.pagina, P_ESTANTE | P_PORTA) && !matches!(self.res, Some(Boton::EstanteAbrir(_))) {
+                    SetForegroundWindow(self.hwnd);
                 }
             }
             WM_CAPTURECHANGED => {
@@ -1346,6 +1873,8 @@ impl Isla {
                             s.poner_volumen(0, ((s.vol + crate::mezclador::rueda(giro)) * 100.0).round() / 100.0);
                         }
                     }
+                    Some(b @ (Boton::TraduOrigen | Boton::TraduDestino)) => self.girar_idioma(b == Boton::TraduOrigen, giro < 0.0),
+                    _ if self.pagina == P_TRADU && self.agenda.traductor && (51.0..185.0).contains(&punto.1) => self.rodar(giro > 0.0, punto.1 < 120.0),
                     Some(Boton::Minutos(_)) => self.reloj.cambiar(giro > 0.0),
                     Some(Boton::NotaDia(_)) => self.mover_nota(giro.signum() as i64 * DIA),
                     Some(Boton::NotaHora(_)) => self.mover_nota(giro.signum() as i64 * 5),
@@ -1361,11 +1890,35 @@ impl Isla {
                     }
                 }
             }
-            WM_CHAR if self.foco == Some(Boton::Campo) => self.letra(wp as u32),
+            WM_CHAR if self.foco == Some(Boton::Campo) => {
+                let antes = self.campo.clone();
+                self.letra(wp as u32);
+                if antes != self.campo {
+                    self.cambio_campo();
+                }
+            }
             WM_KEYDOWN => match (wp, self.foco) {
                 (VK_ESCAPE, _) => self.cerrar(),
+                (0x56, _) if GetKeyState(0x11) < 0 && self.pagina == P_ESTANTE => pide = self.activar(Boton::EstantePegar),
+                (0x56, _) if GetKeyState(0x11) < 0 && self.pagina == P_PORTA => pide = self.activar(Boton::PortaCapturar),
+                (0x56, Some(Boton::Campo)) if GetKeyState(0x11) < 0 => self.pegar_en_campo(),
+                (0x43, _) if GetKeyState(0x11) < 0 && self.pagina == P_TRADU => pide = self.activar(Boton::TraduCopiar),
+                (VK_RETURN, Some(Boton::Campo)) if self.pagina == P_TRADU && GetKeyState(VK_SHIFT) < 0 => {
+                    let mut v: Vec<char> = self.campo.chars().collect();
+                    if v.len() < self.tope() {
+                        v.insert(self.cursor, '\n');
+                        self.cursor += 1;
+                        self.campo = v.into_iter().collect();
+                        self.cambio_campo();
+                    }
+                }
+                (VK_RETURN, Some(Boton::Campo)) if self.pagina == P_TRADU => self.traducir(true),
                 (VK_RETURN, Some(Boton::Campo)) => pide = self.activar(if self.pagina == P_CLIMA { Boton::Buscar } else { Boton::Anadir }),
-                (k, Some(Boton::Campo)) if self.tecla_campo(k) => {}
+                (k, Some(Boton::Campo)) if self.tecla_campo(k) => {
+                    if k == VK_DELETE {
+                        self.cambio_campo();
+                    }
+                }
                 (0x21 | 0x22, _) => {
                     self.ir_a(pasar(self.pagina, wp == 0x21)); // RePag y AvPag
                     self.foco = Some(Boton::Pagina(self.pagina));
@@ -1423,7 +1976,7 @@ impl Isla {
             Boton::Pista => solo("Avanzar en la canción"),
             Boton::Mes(n) => solo(if n < 0 { "Mes anterior" } else { "Mes siguiente" }),
             Boton::Dia(d) => (agenda::fecha(d, "dddd d MMMM"), Tipo::Boton),
-            Boton::Campo => (format!("{} {}", if self.pagina == P_CLIMA { t("Escribe tu ciudad") } else { t("¿Qué quieres recordar?") }, self.campo), Tipo::Campo),
+            Boton::Campo => (format!("{} {}", t(match self.pagina { P_CLIMA => "Escribe tu ciudad", P_TRADU => "Escribe o pega un texto", _ => "¿Qué quieres recordar?" }), self.campo), Tipo::Campo),
             Boton::Buscar => solo("Buscar"),
             Boton::CambiarCiudad => solo("Cambiar ciudad"),
             Boton::QuitarCiudad => solo("Quitar la ciudad"),
@@ -1439,6 +1992,24 @@ impl Isla {
             Boton::Anadir => solo("Añadir"),
             Boton::Quitar(i) => dos("Quitar", self.agenda.lista.get(i).map_or("", |r| &r.texto)),
             Boton::VerMas => solo("Ver más"),
+            Boton::EstantePegar => solo("Pegar"),
+            Boton::EstanteAbrir(i) => (format!("{}: {}", t("Abrir"), self.estante.items.get(i).map_or("", |r| crate::estante::nombre(r))), Tipo::Boton),
+            Boton::EstanteQuitar(i) => (format!("{}: {}", t("Quitar"), self.estante.items.get(i).map_or("", |r| crate::estante::nombre(r))), Tipo::Boton),
+            Boton::EstanteLimpiar => solo("Vaciar"),
+            Boton::PortaCapturar => solo("Guardar"),
+            Boton::PortaCopiar(i) => (format!("{}: {}", t("Copiar"), self.porta.items.get(i).map(|s| crate::portapapeles::resumen(s)).unwrap_or_default()), Tipo::Boton),
+            Boton::PortaQuitar(i) => (format!("{}: {}", t("Quitar"), self.porta.items.get(i).map(|s| crate::portapapeles::resumen(s)).unwrap_or_default()), Tipo::Boton),
+            Boton::PortaLimpiar => solo("Vaciar"),
+            Boton::PortaTraducir(i) => (format!("{}: {}", t("Traducir"), self.porta.items.get(i).map(|s| crate::portapapeles::resumen(s)).unwrap_or_default()), Tipo::Boton),
+            Boton::Fijar => (t("Dejar abierta").to_string(), Tipo::Interruptor(self.pin)),
+            Boton::TraduOrigen => dos("Idioma de origen", IDIOMAS[self.tradu.ahora.origen as usize].1),
+            Boton::TraduDestino => dos("Idioma de destino", IDIOMAS[self.tradu.ahora.destino as usize].1),
+            Boton::TraduCambiar => solo("Intercambiar idiomas"),
+            Boton::TraduPegar => solo("Pegar"),
+            Boton::TraduCopiar => solo("Copiar traducción"),
+            Boton::TraduLimpiar => solo("Limpiar"),
+            Boton::TraduEncender => solo("Encender traductor"),
+            Boton::TraduApagar => solo("Apagar"),
         }
     }
 
@@ -1498,6 +2069,24 @@ fn numero(b: Boton) -> i32 {
         Boton::Anadir => (10, 4),
         Boton::Quitar(i) => (11, i as i32),
         Boton::VerMas => (10, 5),
+        Boton::EstantePegar => (12, 0),
+        Boton::EstanteAbrir(i) => (13, i as i32),
+        Boton::EstanteQuitar(i) => (14, i as i32),
+        Boton::EstanteLimpiar => (12, 1),
+        Boton::PortaCapturar => (15, 0),
+        Boton::PortaCopiar(i) => (16, i as i32),
+        Boton::PortaQuitar(i) => (17, i as i32),
+        Boton::PortaLimpiar => (15, 1),
+        Boton::PortaTraducir(i) => (18, i as i32),
+        Boton::Fijar => (19, 0),
+        Boton::TraduOrigen => (20, 0),
+        Boton::TraduDestino => (20, 1),
+        Boton::TraduCambiar => (20, 2),
+        Boton::TraduPegar => (20, 3),
+        Boton::TraduCopiar => (20, 4),
+        Boton::TraduLimpiar => (20, 5),
+        Boton::TraduEncender => (20, 6),
+        Boton::TraduApagar => (20, 7),
     };
     familia << 24 | k
 }
@@ -1526,6 +2115,14 @@ mod pruebas {
         i.uso = Some(Uso { hay: true, mudo: false, apps: vec!["Discord".into()] });
         i.nivel = 3;
         i.musica = Some(Musica::de_muestra(Pista::de_muestra(cancion, artista, "Spotify")));
+        i.estante = crate::estante::Estante::de_texto("C:\\notas\\proyecto.pdf\nC:\\fotos\\portada.png\n");
+        i.porta = crate::portapapeles::Historial { items: vec!["Texto de muestra".into(), "Segundo texto".into()] };
+        i.agenda.traductor = true;
+        (i.tradu.ahora.texto, i.tradu.ahora.destino) = ("The meeting starts at nine. Please send me the final version of the design before Friday.".into(), 1);
+        (i.tradu.salida, i.tradu.detectado) = ("La reunión empieza a las nueve. Por favor, envíame la versión final del diseño antes del viernes.".into(), Some("en".into()));
+        if pagina == P_TRADU {
+            i.campo = i.tradu.ahora.texto.clone();
+        }
         i
     }
 
@@ -1548,6 +2145,31 @@ mod pruebas {
         let mut i = de_muestra(P_CONTROLES);
         i.uso = Some(Uso { hay: true, mudo: true, apps: vec![] });
         v.push(("controles-mudo".into(), i));
+        let mut i = de_muestra(P_TRADU);
+        i.agenda.traductor = false;
+        v.push(("tradu-apagado".into(), i));
+        let mut i = de_muestra(P_TRADU);
+        i.campo.clear();
+        (i.tradu, i.foco) = (traductor::Estado::nuevo(1), Some(Boton::Campo));
+        v.push(("tradu-vacio".into(), i));
+        for f in [traductor::Fallo::Cupo, traductor::Fallo::Conexion, traductor::Fallo::Mismo, traductor::Fallo::Servicio] {
+            let mut i = de_muestra(P_TRADU);
+            i.campo = "Una frase larga para llenar el cuadro. ".repeat(12);
+            (i.cursor, i.foco, i.tradu.fallo, i.fallo) = (200, Some(Boton::Campo), Some(f), "No cabe entero: se recortó");
+            v.push((format!("tradu-{f:?}"), i));
+        }
+        for (n, p) in [("estante", P_ESTANTE), ("porta", P_PORTA)] {
+            let mut i = de_muestra(p);
+            i.estante = crate::estante::Estante::de_texto(&(0..9).map(|k| format!("C:\\x\\informe {k} con un nombre de archivo bastante largo de verdad.pdf\n")).collect::<String>());
+            i.porta.items = (0..9).map(|k| format!("Nota {k} con un texto copiado que no cabe en una sola linea de la isla")).collect();
+            i.fallo = if p == P_PORTA { "Ese texto es demasiado largo" } else { "No se pudo abrir: ¿sigue ahí?" };
+            v.push((format!("{n}-llena"), i));
+            let mut i = de_muestra(p);
+            (i.estante, i.porta) = Default::default();
+            (i.res, i.pin) = (Some(if p == P_PORTA { Boton::Fijar } else { Boton::Pagina(P_NOTAS) }), true);
+            i.fallo = if p == P_PORTA { "No hay texto copiado" } else { "No hay archivos ni capturas" };
+            v.push((format!("{n}-vacia"), i));
+        }
         for (k, c) in [(0, 0), (1, 1), (2, 2), (3, 0)] {
             let mut i = de_muestra(0);
             i.abierta = false;
@@ -1565,7 +2187,7 @@ mod pruebas {
     /// Fechas y horas que escribe Windows en su idioma, unidades y datos de muestra.
     fn de_windows(m: &str) -> bool {
         let s = m.rsplit(": ").next().unwrap_or("");
-        let muestra = ["Una canción", "Artista", "Reunión", "Llamar", "Sacar", "A song", "Sample", "Project", "Call the", "Take", "Uma canção", "Reunião", "Ligar para", "Levar", "Tarea", "Comprar", "Madrid", "Discord"].iter().any(|d| s.starts_with(d));
+        let muestra = ["Una canción", "Artista", "Reunión", "Llamar", "Sacar", "A song", "Sample", "Project", "Call the", "Take", "Uma canção", "Reunião", "Ligar para", "Levar", "Tarea", "Comprar", "Madrid", "Discord", "proyecto.pdf", "portada.png", "Texto de muestra", "Segundo texto", "Español", "English", "Português", "Français", "Deutsch", "日本語"].iter().any(|d| s.starts_with(d));
         let dias = || (0..12).map(|k| agenda::fecha(k * 31, "MMMM")).chain((0..7).map(|k| agenda::fecha(k, "dddd"))).any(|f| mayuscula(&f) == s);
         muestra || s.chars().count() == 1 || s.contains(|c: char| c.is_ascii_digit()) || dias()
     }
@@ -1625,13 +2247,103 @@ mod pruebas {
     }
 
     #[test]
+    fn el_traductor_se_edita_en_varios_renglones() {
+        let mut i = de_muestra(P_TRADU);
+        unsafe { i.dibujar() };
+        i.campo.clear();
+        i.cursor = 0;
+        "uno dos tres".chars().for_each(|c| i.letra(c as u32));
+        i.letra(0x7F);
+        assert_eq!((i.campo.as_str(), i.cursor), ("uno dos ", 8));
+        i.campo = "abcdef\nxy\nabcdef".into();
+        i.cursor = 15; // «abcde|f»
+        i.mover_cursor(Ok(true));
+        assert_eq!(i.cursor, 9, "el renglon corto para al final");
+        i.mover_cursor(Ok(true));
+        i.mover_cursor(Ok(true));
+        assert!(i.cursor <= 6);
+        i.mover_cursor(Err((TX, Y_ESCRITO + ALTO_R * 1.5)));
+        assert_eq!(i.cursor, 7);
+        i.mover_cursor(Err((TX + 300.0, 500.0)));
+        assert_eq!(i.cursor, 16);
+        i.campo = "x ".repeat(450);
+        i.cursor = 900;
+        i.letra('y' as u32);
+        assert_eq!(i.campo.chars().count(), traductor::MAX_TEXTO);
+        // Apagado no se pide nada, se escriba lo que se escriba.
+        i.agenda.traductor = false;
+        unsafe { i.traducir(true) };
+        assert!(!i.tradu.esperando);
+    }
+
+    /// Teclea de verdad, con una ventana que no se ve y frases de ejemplo:
+    /// `cargo test --release -- --ignored --nocapture teclear_traduce`
+    #[test]
+    #[ignore = "usa internet"]
+    fn teclear_traduce() {
+        unsafe {
+            let h = CreateWindowExW(0, w("STATIC").as_ptr(), std::ptr::null(), 0, 0, 0, 1, 1, -3isize as HWND, null_mut(), null_mut(), null_mut());
+            assert!(!h.is_null());
+            let mut i = de_muestra(P_TRADU);
+            (i.hwnd, i.tradu, i.foco) = (h, traductor::Estado::nuevo(1), Some(Boton::Campo));
+            i.campo.clear();
+            i.cursor = 0;
+            let inicio = std::time::Instant::now();
+            let mut cola: std::collections::VecDeque<u32> = "Good morning everyone. The train leaves at noon.".chars().map(|c| c as u32).collect();
+            let (mut ultima, mut antes) = (inicio, String::new());
+            while inicio.elapsed().as_secs() < 25 {
+                if ultima.elapsed().as_millis() >= 90 {
+                    ultima = std::time::Instant::now();
+                    if let Some(c) = cola.pop_front() {
+                        i.mensaje(WM_CHAR, c as usize, 0);
+                        if i.campo.ends_with("everyone.") {
+                            ultima += std::time::Duration::from_millis(1500); // una pausa a mitad
+                        }
+                    }
+                }
+                let mut m: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut m, h, 0, 0, 1) != 0 {
+                    i.mensaje(m.message, m.wParam, m.lParam);
+                }
+                if antes != i.tradu.salida {
+                    antes = i.tradu.salida.clone();
+                    println!("{:>5} ms  [{}] -> {antes}", inicio.elapsed().as_millis(), i.campo);
+                }
+                if cola.is_empty() && !i.tradu.esperando && antes.contains("tren") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            DestroyWindow(h);
+            assert!(antes.contains("tren") && antes.starts_with("Bueno"), "{antes} {:?}", i.tradu.fallo);
+        }
+    }
+
+    #[test]
+    fn las_listas_largas_se_recorren_enteras() {
+        let mut i = de_muestra(P_PORTA);
+        i.porta.items = (0..8).map(|k| k.to_string()).collect();
+        let mut vistos = Vec::new();
+        for _ in 0..3 {
+            vistos.extend(i.tanda(8));
+            unsafe { i.activar(Boton::VerMas) };
+        }
+        assert_eq!((vistos, i.primera), ((0..8).collect(), 0));
+        i.primera = 6;
+        unsafe { i.activar(Boton::PortaQuitar(7)) };
+        unsafe { i.activar(Boton::PortaQuitar(6)) };
+        assert_eq!(i.primera, 3);
+    }
+
+    #[test]
     fn un_recordatorio_se_anade_y_se_quita() {
         let mut i = de_muestra(P_NOTAS);
         let antes = i.nota;
         i.mover_nota(-400 * DIA);
         assert_eq!(i.nota, antes, "no se puede elegir un dia pasado");
         assert!(mismo_programa("Spotify", "spotify premium") && mismo_programa("Google Chrome", "Chrome") && !mismo_programa("", "x") && !mismo_programa("Discord", "Spotify"));
-        assert_eq!((pasar(0, true), pasar(6, false), pasar(2, false)), (6, 0, 3));
+        let ult = PAGINAS.len() as u8 - 1;
+        assert_eq!((pasar(0, true), pasar(ult, false), pasar(2, false)), (ult, 0, 3));
         i.agenda.lista.clear();
         (0..5).for_each(|k| _ = i.agenda.anadir(antes + k, "x"));
         unsafe {

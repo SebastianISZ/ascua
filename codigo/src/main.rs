@@ -47,6 +47,9 @@ mod ui;
 mod win;
 mod idioma;
 mod equipo;
+mod estante;
+mod portapapeles;
+mod traductor;
 // El instalador es otro ejecutable (bin/instalar.rs); aqui solo se prueban sus piezas.
 #[cfg(test)]
 #[allow(dead_code)]

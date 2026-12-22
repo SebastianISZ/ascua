@@ -25,7 +25,7 @@ O Ascua é um aplicativo gratuito para Windows que reúne em um só lugar o que 
 ## Para que serve?
 
 - **Barra de tarefas.** Oito estilos: normal, transparente, vidro, sólido, ilhas, pílulas, flutuante e abas. Os que a recortam têm uma borda fina. Tem três níveis de transparência, pode se ocultar enquanto você não a usa e, se o seu Windows permitir, fica embaixo, em cima ou de lado.
-- **Ilha dinâmica.** Uma pílula com a hora que abre ao aproximar o mouse: volume, música, microfone, calendário, clima, timer, lembretes e estado do computador. Também mostra o volume quando ele muda.
+- **Ilha dinâmica.** Uma pílula com a hora que abre ao aproximar o mouse: volume, música, microfone, calendário, clima, timer, lembretes, estado do computador, uma estante para arquivos e capturas, uma área de transferência e um tradutor que traduz enquanto você digita. Também mostra o volume quando ele muda.
 - **Painel.** Na área de trabalho, com hora, processador, memória, placa de vídeo, todos os discos, rede, bateria e os programas que mais gastam. Fica onde você quiser, em três tamanhos, e pode desenhar o último minuto.
 - **Som e microfone.** Dois ícones ao lado do relógio. Um abre o volume de cada aplicativo; o outro diz quem usa seu microfone e o silencia para todos ou para um só.
 - **Aparência.** Tema claro, escuro ou o do Windows, e a cor do seu papel de parede ou a que você escolher.
@@ -76,7 +76,7 @@ O mesmo arquivo serve para atualizar e mantém seus ajustes. Para remover: Confi
 ## Privacidade e segurança
 
 - Não exige conta e não rastreia você. Seus ajustes e lembretes ficam no seu computador.
-- Só usa internet para o clima, que vem desligado. Se você o ligar, envia ao Open-Meteo a cidade digitada e sua localização.
+- Só usa internet para o clima e o tradutor, que vêm desligados. O clima envia ao Open-Meteo a cidade digitada e sua localização. O tradutor envia ao MyMemory (mymemory.translated.net), que guarda os textos que recebe, o que você digitar ou colar nele.
 - Não instala drivers, não modifica outros programas e só lê os sensores: nunca escreve neles.
 - Escrito em Rust sem bibliotecas de terceiros. O código está aqui para qualquer pessoa revisar.
 
@@ -88,6 +88,7 @@ O mesmo arquivo serve para atualizar e mantém seus ajustes. Para remover: Confi
 | Janelas e desenho | API do Windows: Win32, GDI e DWM |
 | Som e leituras do computador | Core Audio, PDH e WMI, do Windows |
 | Clima | Dados do [Open-Meteo](https://open-meteo.com) (CC BY 4.0) |
+| Tradutor | [MyMemory](https://mymemory.translated.net), serviço grátis com cota diária |
 | Compilar e empacotar | PowerShell |
 
 ## Compilar o código

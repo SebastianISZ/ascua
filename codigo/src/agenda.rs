@@ -59,6 +59,8 @@ pub struct Agenda {
     /// En orden de fecha.
     pub lista: Vec<Recordatorio>,
     pub ciudad: Option<Ciudad>,
+    /// Se acepto que el traductor envie lo que se escribe en el.
+    pub traductor: bool,
     /// Minuto hasta el que ya se aviso.
     pub avisado: i64,
     /// El archivo existe pero no se pudo leer: no se escribe encima.
@@ -92,6 +94,10 @@ impl Agenda {
                 g.ciudad = Ciudad::de_texto(c);
                 continue;
             }
+            if l == "traductor=1" {
+                g.traductor = true;
+                continue;
+            }
             if let Some(n) = l.strip_prefix("avisado=") {
                 g.avisado = n.parse().unwrap_or(0);
                 continue;
@@ -111,6 +117,9 @@ impl Agenda {
 
     fn texto(&self) -> String {
         let mut t = self.ciudad.as_ref().map_or(String::new(), |c| format!("ciudad={}\n", c.a_texto()));
+        if self.traductor {
+            t.push_str("traductor=1\n");
+        }
         if self.avisado > 0 {
             t.push_str(&format!("avisado={}\n", self.avisado));
         }
