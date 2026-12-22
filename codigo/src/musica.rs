@@ -274,6 +274,9 @@ impl Trabajo {
         let flujo = esperar(pide(referencia, 6)?)?;
         let mut p: Obj = null_mut();
         let flujo = obj(CreateStreamOverRandomAccessStream(flujo.0, IID_FLUJO.ptr(), &mut p), p)?;
+        if !segura(&flujo) {
+            return None;
+        }
         let (mut img, mut hoja, mut g) = (null_mut(), null_mut(), null_mut());
         if GdipCreateBitmapFromStream(flujo.0, &mut img) != 0 || img.is_null() {
             return None;
@@ -284,7 +287,7 @@ impl Trabajo {
         let l = self.lado as i32;
         let mut px = vec![0u32; self.lado * self.lado];
         let mut bien = false;
-        if (1..=8192).contains(&an) && (1..=8192).contains(&al) && GdipCreateBitmapFromScan0(l, l, l * 4, 0xE200B, px.as_mut_ptr() as *mut c_void, &mut hoja) == 0 {
+        if (1..=LADO_MAX).contains(&an) && (1..=LADO_MAX).contains(&al) && GdipCreateBitmapFromScan0(l, l, l * 4, 0xE200B, px.as_mut_ptr() as *mut c_void, &mut hoja) == 0 {
             if GdipGetImageGraphicsContext(hoja, &mut g) == 0 {
                 GdipSetInterpolationMode(g, 7);
                 GdipSetPixelOffsetMode(g, 2);
@@ -306,6 +309,39 @@ impl Drop for Trabajo {
             unsafe { GdiplusShutdown(self.gdi) }
         }
     }
+}
+
+/// Topes de una caratula: bytes y pixeles de lado.
+const BYTES_MAX: u64 = 8 << 20;
+const LADO_MAX: u32 = 4096;
+
+/// Mira el tamano y el comienzo de la imagen antes de dejarsela al lector de Windows.
+unsafe fn segura(flujo: &Com) -> bool {
+    let mut datos = [0u64; 10]; // STATSTG: el tamano va en el tercero
+    let datos_de: unsafe extern "system" fn(Obj, *mut u64, u32) -> i32 = std::mem::transmute(metodo(flujo.0, 12));
+    let leer: unsafe extern "system" fn(Obj, *mut u8, u32, *mut u32) -> i32 = std::mem::transmute(metodo(flujo.0, 3));
+    let ir: unsafe extern "system" fn(Obj, i64, u32, *mut u64) -> i32 = std::mem::transmute(metodo(flujo.0, 5));
+    let (mut b, mut n) = ([0u8; 24], 0u32);
+    datos_de(flujo.0, datos.as_mut_ptr(), 1) >= 0
+        && (1..=BYTES_MAX).contains(&datos[2])
+        && leer(flujo.0, b.as_mut_ptr(), b.len() as u32, &mut n) >= 0
+        && ir(flujo.0, 0, 0, null_mut()) >= 0
+        && conocida(&b[..(n as usize).min(b.len())])
+}
+
+/// Solo PNG, JPEG, GIF y BMP, y sin medidas desproporcionadas cuando la cabecera las dice. Fuera quedan los metarchivos
+/// (WMF y EMF), que no son una imagen sino ordenes de dibujo.
+fn conocida(b: &[u8]) -> bool {
+    let medida = |i: usize, grande: bool| b.get(i..i + 4).and_then(|v| v.try_into().ok()).map_or(false, |v: [u8; 4]| {
+        (1..=LADO_MAX).contains(&if grande { u32::from_be_bytes(v) } else { (i32::from_le_bytes(v)).unsigned_abs() })
+    });
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return medida(16, true) && medida(20, true);
+    }
+    if b.starts_with(b"BM") {
+        return medida(18, false); // el alto queda fuera de lo leido: se comprueba al abrirla
+    }
+    b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")
 }
 
 /// Recorta las esquinas de un cuadrado premultiplicado, con el borde suave.
@@ -333,6 +369,35 @@ fn nombre_de(id: &str) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Con un flujo de Windows de verdad: el tamano se lee bien y el lector lo recibe desde el principio.
+    #[test]
+    fn la_caratula_se_revisa_sin_gastar_el_flujo() {
+        unsafe {
+            let h = LoadLibraryExW(w("shlwapi.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+            let crear: unsafe extern "system" fn(*const u8, u32) -> Obj = std::mem::transmute(GetProcAddress(h, b"SHCreateMemStream\0".as_ptr()));
+            let abre = |b: &[u8]| Com(crear(b.as_ptr(), b.len() as u32));
+            let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[7; 60]].concat();
+            let f = abre(&jpeg);
+            assert!(segura(&f) && segura(&f), "tras revisarla vuelve al principio");
+            assert!(segura(&abre(&jpeg[..10])), "mas corta que la cabecera");
+            assert!(!segura(&abre(&[0xD7, 0xCD, 0xC6, 0x9A, 0, 0])));
+            let mut grande = jpeg.clone();
+            grande.resize(BYTES_MAX as usize + 1, 0);
+            assert!(!segura(&abre(&grande)) && segura(&abre(&grande[..BYTES_MAX as usize])));
+        }
+    }
+
+    #[test]
+    fn solo_se_abren_caratulas_de_formato_y_medida_normales() {
+        let png = |an: u32, al: u32| [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &an.to_be_bytes(), &al.to_be_bytes()].concat();
+        assert!(conocida(&png(640, 640)) && conocida(&[0xFF, 0xD8, 0xFF, 0xE0]) && conocida(b"GIF89a"));
+        assert!(!conocida(&png(60_000, 60_000)) && !conocida(&png(0, 10)) && !conocida(&png(9, 9)[..18]));
+        let bmp = |an: i32| [b"BM".as_slice(), &[0; 16], &an.to_le_bytes()].concat();
+        assert!(conocida(&bmp(300)) && !conocida(&bmp(i32::MIN)));
+        // Metarchivos, vacio y basura.
+        assert!(![&[0xD7, 0xCD, 0xC6, 0x9A][..], &[1, 0, 0, 0], b"", b"RIFF"].iter().any(|b| conocida(b)));
+    }
 
     #[test]
     fn la_posicion_avanza_sola_y_no_se_pasa() {

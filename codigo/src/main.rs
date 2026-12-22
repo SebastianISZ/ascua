@@ -946,7 +946,7 @@ unsafe fn mostrar_volumen(e: &mut Estado) {
 
 /// Pone o quita el icono del microfono y la vigilancia de quien lo usa.
 unsafe fn ajustar_micro(e: &mut Estado) {
-    let quiere = e.cfg.microfono || e.cfg.isla > 0;
+    let quiere = e.cfg.microfono || e.cfg.isla > 0 || microfono::vigilar();
     if quiere != e.micro.is_some() {
         e.micro = quiere.then(|| microfono::Vigia::nueva(e.hwnd, MSG_MICRO));
     }
@@ -979,8 +979,9 @@ unsafe fn mostrar_micro(e: &mut Estado) {
 /// Silencia o abre todos los microfonos.
 unsafe fn alternar_micro() {
     microfono::alternar();
-    if let Some(m) = estado().and_then(|e| e.micro.as_ref()) {
-        m.repasar();
+    if let Some(e) = estado() {
+        ajustar_micro(e);
+        e.micro.iter().for_each(|m| m.repasar());
     }
 }
 

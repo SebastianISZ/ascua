@@ -14,10 +14,16 @@ use std::time::Duration;
 /// Programa de cada proceso, para no preguntarlo cada vez.
 pub type Nombres = HashMap<u32, (String, String)>;
 
-/// Microfonos que ya estaban en silencio al silenciarlos todos: al volver a abrirlos se dejan como estaban.
-static PREVIOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-/// Aplicaciones (su ruta) que callo Ascua con el silencio general.
-static CALLADAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Lo que Ascua recuerda del silencio general.
+struct Silencio {
+    /// Microfonos que ya estaban en silencio al silenciarlos todos: al volver a abrirlos se dejan como estaban.
+    previos: Vec<String>,
+    /// Aplicaciones (su ruta) que callo Ascua con el silencio general.
+    callados: Vec<String>,
+    /// Mientras el silencio general esta pedido: los microfonos que se vieron en silencio y si siguen conectados.
+    cerrados: Option<Vec<(String, bool)>>,
+}
+static SILENCIO: Mutex<Silencio> = Mutex::new(Silencio { previos: Vec::new(), callados: Vec::new(), cerrados: None });
 
 /// Los microfonos conectados: identificador y su control general.
 unsafe fn todos(dispositivos: &Com) -> Vec<(String, Com, Com)> {
@@ -67,26 +73,78 @@ unsafe fn usos(micros: &[(String, Com, Com)], activas: bool, nombres: &mut Nombr
     v
 }
 
-fn apagados(micros: &[(String, Com, Com)]) -> bool {
-    !micros.is_empty() && micros.iter().all(|(_, _, g)| unsafe { leer_i32(g, 15) } == Some(1))
+/// El silencio de cada microfono; None si Windows no lo dijo, que no es lo mismo que abierto.
+unsafe fn leidos(micros: &[(String, Com, Com)]) -> Vec<(String, Option<bool>)> {
+    micros.iter().map(|(id, _, g)| (id.clone(), leer_i32(g, 15).map(|v| v == 1))).collect()
+}
+
+fn apagados(ahora: &[(String, Option<bool>)]) -> bool {
+    !ahora.is_empty() && ahora.iter().all(|m| m.1 == Some(true))
+}
+
+/// Con el silencio general puesto: los microfonos recien conectados que hay que silenciar tambien (su posicion). Si se abrio
+/// desde Windows uno que ya estaba silenciado, el silencio general se da por terminado.
+fn conciliar(ahora: &[(String, Option<bool>)], e: &mut Silencio) -> Vec<usize> {
+    let Some(suyos) = e.cerrados.as_mut() else { return Vec::new() };
+    if suyos.iter().any(|s| s.1 && ahora.iter().any(|m| m.0 == s.0 && m.1 == Some(false))) {
+        e.cerrados = None;
+        return Vec::new();
+    }
+    let mut faltan = Vec::new();
+    for (i, m) in ahora.iter().enumerate() {
+        let conocido = suyos.iter().any(|s| s.0 == m.0);
+        if m.1 == Some(true) && !conocido {
+            e.previos.push(m.0.clone()); // llego ya en silencio: se deja asi al abrir
+            suyos.push((m.0.clone(), true));
+        } else if m.1 != Some(true) && !(conocido && m.1.is_none()) {
+            faltan.push(i);
+        }
+    }
+    suyos.iter_mut().for_each(|s| s.1 = ahora.iter().any(|m| m.0 == s.0));
+    faltan
+}
+
+/// Lee los microfonos y silencia los que falten.
+unsafe fn poner_al_dia(micros: &[(String, Com, Com)], e: &mut Silencio) -> Vec<(String, Option<bool>)> {
+    let ahora = leidos(micros);
+    let faltan = conciliar(&ahora, e);
+    if faltan.is_empty() {
+        return ahora;
+    }
+    faltan.iter().for_each(|i| poner_i32(&micros[*i].2, 14, 1));
+    let ahora = leidos(micros);
+    if let Some(suyos) = e.cerrados.as_mut() {
+        for m in faltan.iter().map(|i| &ahora[*i]).filter(|m| m.1 == Some(true)) {
+            suyos.retain(|s| s.0 != m.0);
+            suyos.push((m.0.clone(), true));
+        }
+    }
+    ahora
 }
 
 /// Estado de ahora. Con todo en silencio calla tambien a la aplicacion que acaba de abrir el microfono: hay microfonos USB
 /// que no hacen caso del silencio general. Al volver a abrirlo (tambien desde Windows) le devuelve la voz.
 pub unsafe fn repasar(dispositivos: &Com, nombres: &mut Nombres) -> (bool, Vec<Canal>) {
+    repasar_con(dispositivos, nombres, &mut SILENCIO.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+unsafe fn repasar_con(dispositivos: &Com, nombres: &mut Nombres, e: &mut Silencio) -> (bool, Vec<Canal>) {
     let micros = todos(dispositivos);
-    let (mudo, mut v) = (apagados(&micros), usos(&micros, true, nombres));
-    let mut mios = CALLADAS.lock().unwrap_or_else(|e| e.into_inner());
+    let ahora = poner_al_dia(&micros, e);
+    let (mudo, mut v) = (apagados(&ahora), usos(&micros, true, nombres));
+    let callar = mudo || e.cerrados.is_some();
+    // Una lectura fallida no devuelve la voz a nadie: tiene que verse un microfono abierto.
+    let abierto = !callar && ahora.iter().any(|m| m.1 == Some(false));
     for c in v.iter_mut() {
-        let mio = mios.contains(&c.ruta);
-        if mudo && !c.mudo {
+        let mio = e.callados.contains(&c.ruta);
+        if callar && !c.mudo {
             c.silenciar(true);
             if !mio {
-                mios.push(c.ruta.clone());
+                e.callados.push(c.ruta.clone());
             }
-        } else if !mudo && mio {
+        } else if abierto && mio {
             c.silenciar(false);
-            mios.retain(|r| *r != c.ruta);
+            e.callados.retain(|r| *r != c.ruta);
         }
     }
     (mudo, v)
@@ -94,24 +152,36 @@ pub unsafe fn repasar(dispositivos: &Com, nombres: &mut Nombres) -> (bool, Vec<C
 
 /// Silencia todos los microfonos o los abre. Devuelve si quedaron en silencio; None si no hay ninguno.
 pub unsafe fn alternar_en(dispositivos: &Com, nombres: &mut Nombres) -> Option<bool> {
+    let mut e = SILENCIO.lock().unwrap_or_else(|e| e.into_inner());
     let v = todos(dispositivos);
     if v.is_empty() {
         return None;
     }
-    let ahora: Vec<(String, bool)> = v.iter().map(|(id, _, g)| (id.clone(), leer_i32(g, 15) == Some(1))).collect();
-    let nuevo = repartir(&ahora, &mut PREVIOS.lock().unwrap_or_else(|e| e.into_inner()));
+    let ahora: Vec<(String, bool)> = poner_al_dia(&v, &mut e).into_iter().map(|m| (m.0, m.1 == Some(true))).collect();
+    let cerrar = ahora.iter().any(|m| !m.1);
+    let recordar = e.cerrados.is_some().then(|| e.previos.clone());
+    let nuevo = repartir(&ahora, &mut e.previos);
+    if let (true, Some(p)) = (cerrar, recordar) {
+        e.previos = p; // ya estaba pedido: los que silencio Ascua no cuentan como silenciados de antes
+    }
     v.iter().zip(&nuevo).for_each(|((_, _, g), m)| poner_i32(g, 14, *m as i32));
     // Se dice lo que quedo de verdad, no lo que se pidio.
-    let mudo = apagados(&v);
-    if !mudo && CALLADAS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+    let mudo = apagados(&leidos(&v));
+    e.cerrados = (cerrar && mudo).then(|| v.iter().map(|m| (m.0.clone(), true)).collect());
+    if !mudo && e.callados.is_empty() {
         // Nadie recuerda quien las callo (Ascua se cerro de golpe) y se pidio que se oiga.
         let mut c = usos(&v, true, nombres);
         if c.iter().all(|c| c.mudo) {
             c.iter_mut().for_each(|c| c.silenciar(false));
         }
     }
-    repasar(dispositivos, nombres);
+    repasar_con(dispositivos, nombres, &mut e);
     Some(mudo)
+}
+
+/// true si Ascua mantiene el silencio general: hay que seguir mirando por si se conecta otro microfono.
+pub fn vigilar() -> bool {
+    SILENCIO.lock().unwrap_or_else(|e| e.into_inner()).cerrados.is_some()
 }
 
 /// Lo mismo, suelto: para el atajo de teclado y el icono.
@@ -124,7 +194,7 @@ pub fn alternar() -> Option<bool> {
 
 /// Al cerrar Ascua: Windows recuerda el silencio de cada aplicacion, asi que se le quita a las que callo ella.
 pub fn soltar() {
-    let mut mios = CALLADAS.lock().unwrap_or_else(|e| e.into_inner());
+    let mios = &mut SILENCIO.lock().unwrap_or_else(|e| e.into_inner()).callados;
     if mios.is_empty() {
         return;
     }
@@ -227,6 +297,24 @@ mod pruebas {
         p = vec!["b".into()];
         assert_eq!(repartir(&m(&[("b", true)]), &mut p), [false]);
         assert!(repartir(&[], &mut p).is_empty());
+    }
+
+    /// Con todo en silencio, conectar otro microfono lo dejaba abierto y devolvia la voz a las aplicaciones.
+    #[test]
+    fn un_microfono_nuevo_no_rompe_el_silencio_general() {
+        let m = |v: &[(&str, Option<bool>)]| v.iter().map(|x| (x.0.to_string(), x.1)).collect::<Vec<_>>();
+        let mut e = Silencio { previos: Vec::new(), callados: Vec::new(), cerrados: None };
+        assert!(conciliar(&m(&[("a", Some(false))]), &mut e).is_empty(), "sin silencio pedido no toca nada");
+        e.cerrados = Some(vec![("a".into(), true)]);
+        assert_eq!(conciliar(&m(&[("a", Some(true)), ("b", Some(false)), ("c", None), ("d", Some(true))]), &mut e), [1, 2]);
+        assert_eq!((e.previos.as_slice(), e.cerrados.is_some()), (["d".to_string()].as_slice(), true));
+        // No poder leerlo no es estar abierto; desconectado y de vuelta, se silencia otra vez.
+        assert!(conciliar(&m(&[("a", None)]), &mut e).is_empty() && e.cerrados.is_some());
+        assert!(conciliar(&[], &mut e).is_empty());
+        assert_eq!(conciliar(&m(&[("a", Some(false))]), &mut e), [0]);
+        assert!(e.cerrados.is_some());
+        // Abierto desde Windows: la persona manda.
+        assert!(conciliar(&m(&[("a", Some(false))]), &mut e).is_empty() && e.cerrados.is_none());
     }
 
     #[test]
