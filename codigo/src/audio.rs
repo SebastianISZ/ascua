@@ -157,6 +157,7 @@ unsafe fn lista_procesos() -> HashMap<u32, (u32, String)> {
 
 /// Anade a `canales` las aplicaciones con sonido en el dispositivo `d` (una salida o un microfono), ordenadas por nombre.
 /// `activas`: solo las que lo estan usando en este momento.
+/// None si alguna aplicacion no se pudo leer: en `canales` queda lo que si.
 pub unsafe fn leer_canales(d: &Com, activas: bool, nombres: &mut HashMap<u32, (String, String)>, canales: &mut Vec<Canal>) -> Option<()> {
     let gestor = activar(d, &IID_SESIONES)?;
     let mut p: Obj = null_mut();
@@ -164,14 +165,23 @@ pub unsafe fn leer_canales(d: &Com, activas: bool, nombres: &mut HashMap<u32, (S
     let lista = obj(f(gestor.0, &mut p), p)?;
     let uno: unsafe extern "system" fn(Obj, i32, *mut Obj) -> i32 = std::mem::transmute(metodo(lista.0, 4)); // GetSession
     let mut procesos: Option<HashMap<u32, (u32, String)>> = None;
-    for i in 0..leer_i32(&lista, 3)?.clamp(0, 256) {
+    let cuantas = leer_i32(&lista, 3)?;
+    let mut completa = cuantas <= 256;
+    for i in 0..cuantas.clamp(0, 256) {
         p = null_mut();
-        let Some(c) = obj(uno(lista.0, i, &mut p), p).and_then(|s| como(&s, &IID_CONTROL2)) else { continue };
+        let Some(c) = obj(uno(lista.0, i, &mut p), p).and_then(|s| como(&s, &IID_CONTROL2)) else {
+            completa = false;
+            continue;
+        };
         let estado = leer_i32(&c, 3);
+        completa &= estado.is_some();
         if estado == Some(2) || (activas && estado != Some(1)) {
             continue; // sesion terminada o en silencio
         }
-        let Some(v) = como(&c, &IID_VOLUMEN) else { continue };
+        let Some(v) = como(&c, &IID_VOLUMEN) else {
+            completa = false;
+            continue;
+        };
         let sistema: unsafe extern "system" fn(Obj) -> i32 = std::mem::transmute(metodo(c.0, 15)); // IsSystemSoundsSession
         let (nombre, ruta) = if sistema(c.0) == 0 {
             (SISTEMA.to_string(), String::new())
@@ -200,7 +210,7 @@ pub unsafe fn leer_canales(d: &Com, activas: bool, nombres: &mut HashMap<u32, (S
     }
     // Orden fijo por nombre, para que las filas no salten; los sonidos del sistema, al final.
     canales.sort_by_key(|k| (k.nombre == SISTEMA, k.nombre.to_lowercase()));
-    Some(())
+    completa.then_some(())
 }
 
 impl Canal {
@@ -280,7 +290,7 @@ impl Audio {
         unsafe {
             if i == 0 && self.flujo == MICRO {
                 if m != self.mudo {
-                    self.mudo = crate::microfono::alternar_en(&self.dispositivos, &mut self.nombres).unwrap_or(false);
+                    self.mudo = crate::microfono::alternar_en(&self.dispositivos, &mut self.nombres, Some(m)).unwrap_or(false);
                 }
             } else if i == 0 {
                 self.mudo = m;
