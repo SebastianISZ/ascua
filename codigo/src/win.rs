@@ -419,6 +419,7 @@ extern "system" {
     pub fn LockResource(r: HANDLE) -> *mut c_void;
     pub fn SizeofResource(modulo: HANDLE, r: HANDLE) -> u32;
     pub fn GetDriveTypeW(raiz: *const u16) -> u32;
+    pub fn GetVolumeInformationW(raiz: *const u16, nombre: *mut u16, n: u32, serie: *mut u32, largo: *mut u32, marcas: *mut u32, sistema: *mut u16, m: u32) -> BOOL;
     pub fn CreateDirectoryW(ruta: *const u16, permisos: *const SECURITY_ATTRIBUTES) -> BOOL;
     pub fn MoveFileExW(de: *const u16, a: *const u16, flags: u32) -> BOOL;
     pub fn LocalFree(p: *mut c_void) -> *mut c_void;

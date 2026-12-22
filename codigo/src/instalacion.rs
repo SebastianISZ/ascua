@@ -48,7 +48,7 @@ impl Fallo {
     pub fn texto(self) -> &'static str {
         match self {
             Fallo::Otro => "Algo falló en Windows. Inténtalo otra vez.",
-            Fallo::Carpeta => "Esa carpeta no sirve: elige una vacía o nueva.",
+            Fallo::Carpeta => "Elige Archivos de programa o un disco, como D:",
             Fallo::Espacio => "No hay espacio suficiente en esa unidad.",
             Fallo::EnUso => "Ascua sigue abierta. Ciérrala y prueba otra vez.",
             Fallo::Escritura => "No se pudieron guardar los archivos.",
@@ -158,12 +158,28 @@ pub fn protegida(p: &Path) -> bool {
     programas().is_some_and(|b| dentro(p, &b))
 }
 
-/// Se puede instalar ahi: forma correcta, disco fijo y carpeta nueva, vacia o con la Ascua ya instalada.
+/// Dentro de Archivos de programa o justo en la raiz de un disco. En otra carpeta, quien pueda renombrar la de arriba podria
+/// poner una Ascua falsa en su lugar y esperar a que un administrador la abra o la desinstale.
+fn lugar_seguro(p: &Path) -> bool {
+    protegida(p) || p.parent().is_some_and(|d| d.parent().is_none())
+}
+
+/// Disco fijo que guarda permisos por carpeta (NTFS si; FAT y exFAT no).
+fn disco_con_permisos(p: &Path) -> bool {
+    raiz(p).is_some_and(|r| unsafe {
+        let (r, mut marcas) = (w(&r), 0u32);
+        GetDriveTypeW(r.as_ptr()) == 3 && GetVolumeInformationW(r.as_ptr(), null_mut(), 0, null_mut(), null_mut(), &mut marcas, null_mut(), 0) != 0 && marcas & 8 != 0
+    })
+}
+
+/// Se puede instalar ahi: forma correcta, lugar que solo cambia un administrador y carpeta libre.
 pub fn sirve(p: &Path) -> bool {
     let windows = conocida(0x24).unwrap_or_else(|| PathBuf::from("C:\\Windows"));
-    if !forma_valida(p, &windows) || !raiz(p).is_some_and(|r| unsafe { GetDriveTypeW(w(&r).as_ptr()) } == 3) {
-        return false;
-    }
+    forma_valida(p, &windows) && lugar_seguro(p) && disco_con_permisos(p) && libre(p)
+}
+
+/// Carpeta nueva, vacia o con la Ascua ya instalada.
+fn libre(p: &Path) -> bool {
     match std::fs::symlink_metadata(p) {
         Err(_) => true,
         Ok(m) if !m.is_dir() || m.file_type().is_symlink() => false,
@@ -182,9 +198,6 @@ fn crear_carpeta(p: &Path) -> Result<(), Fallo> {
     }
     if p.exists() {
         std::fs::remove_dir(p).map_err(|_| Fallo::Carpeta)?; // vacia: se rehace con sus permisos
-    }
-    if let Some(padre) = p.parent() {
-        std::fs::create_dir_all(padre).map_err(|_| Fallo::Escritura)?;
     }
     unsafe {
         let mut sd: *mut c_void = null_mut();
@@ -583,14 +596,25 @@ mod pruebas {
         assert_eq!(destino_en(Path::new("D:\\ascua")), Path::new("D:\\ascua"));
     }
 
+    /// Una carpeta intermedia la puede renombrar otra persona del equipo: no se admite.
+    #[test]
+    fn solo_lugares_que_cambia_un_administrador() {
+        let programas = programas().unwrap();
+        assert!(lugar_seguro(&programas.join("Ascua")) && lugar_seguro(&programas.join("Ryu\\Ascua")) && lugar_seguro(Path::new("D:\\Ascua")));
+        for malo in ["D:\\Juegos\\Ascua", "C:\\Users\\Public\\Ascua", "C:\\ProgramData\\Ascua"] {
+            assert!(!lugar_seguro(Path::new(malo)), "{malo}");
+        }
+        assert!(disco_con_permisos(&programas) && !disco_con_permisos(Path::new("\\\\equipo\\x\\Ascua")));
+    }
+
     #[test]
     fn una_carpeta_con_cosas_de_otro_no_sirve() {
         let d = prueba("ocupada").join("Ascua");
-        assert!(sirve(&d), "no existe");
+        assert!(libre(&d), "no existe");
         std::fs::create_dir(&d).unwrap();
-        assert!(sirve(&d), "vacia");
+        assert!(libre(&d), "vacia");
         std::fs::write(d.join("foto.jpg"), b"x").unwrap();
-        assert!(!sirve(&d), "con algo dentro");
+        assert!(!libre(&d), "con algo dentro");
         _ = std::fs::remove_dir_all(d.parent().unwrap());
     }
 

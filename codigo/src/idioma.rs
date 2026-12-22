@@ -263,7 +263,7 @@ const TEXTOS: &[(&str, &str, &str)] = &[
     ("Tu equipo quedó como estaba.", "Your computer is as it was.", "Seu computador ficou como estava."),
     ("Reintentar", "Try again", "Tentar de novo"),
     ("Algo falló en Windows. Inténtalo otra vez.", "Something failed in Windows. Try again.", "Algo falhou no Windows. Tente de novo."),
-    ("Esa carpeta no sirve: elige una vacía o nueva.", "That folder will not work: pick an empty one.", "Essa pasta não serve: escolha uma vazia ou nova."),
+    ("Elige Archivos de programa o un disco, como D:", "Pick Program Files or a drive, such as D:", "Use Arquivos de Programas ou um disco (D:)"),
     ("No hay espacio suficiente en esa unidad.", "There is not enough space on that drive.", "Não há espaço suficiente nessa unidade."),
     ("Ascua sigue abierta. Ciérrala y prueba otra vez.", "Ascua is still open. Close it and try again.", "O Ascua está aberto. Feche-o e tente de novo."),
     ("No se pudieron guardar los archivos.", "The files could not be saved.", "Não foi possível salvar os arquivos."),

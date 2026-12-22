@@ -350,7 +350,7 @@ mod pruebas {
     use crate::win::*;
 
     fn vista(pantalla: Pantalla) -> Vista {
-        Vista { pantalla, quitar: matches!(pantalla, Pantalla::Quitar | Pantalla::Quitada), version: "0.8.0".into(), previa: None, carpeta: "C:\\Program Files\\Ascua".into(), detalle: t("Ocupa {a} · {b} libres").replace("{a}", "2 MB").replace("{b}", "120 GB"), mala: false, escritorio: false, acepto: true, ajustes: false, pestana: 0, desde: 0, avance: 60, aviso: String::new() }
+        Vista { pantalla, quitar: matches!(pantalla, Pantalla::Quitar | Pantalla::Quitada), version: env!("CARGO_PKG_VERSION").into(), previa: None, carpeta: "C:\\Program Files\\Ascua".into(), detalle: t("Ocupa {a} · {b} libres").replace("{a}", "2 MB").replace("{b}", "120 GB"), mala: false, escritorio: false, acepto: true, ajustes: false, pestana: 0, desde: 0, avance: 60, aviso: String::new() }
     }
     const TODAS: [Pantalla; 7] = [Pantalla::Instalar, Pantalla::Licencias, Pantalla::Trabajando, Pantalla::Lista, Pantalla::Quitar, Pantalla::Quitada, Pantalla::Error];
 
