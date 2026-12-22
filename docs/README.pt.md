@@ -18,7 +18,11 @@ Personalize a barra de tarefas, controle o som e veja como está seu computador.
 
 <p align="center"><sub>Janelas reais do Ascua sobre uma área de trabalho de exemplo, com dados inventados.</sub></p>
 
-## O que faz
+## O que é o Ascua?
+
+O Ascua é um aplicativo gratuito para Windows que reúne em um só lugar o que normalmente exige três programas: mudar a aparência da barra de tarefas, ajustar o volume de cada aplicativo e ver na área de trabalho como o computador está funcionando. Você o controla pela raposa ao lado do relógio.
+
+## Para que serve?
 
 - **Barra de tarefas.** Oito estilos: normal, transparente, vidro, sólido, ilhas, pílulas, flutuante e abas. Também pode se ocultar enquanto você não a usa.
 - **Painel.** Na área de trabalho, com hora, processador, memória, placa de vídeo, disco, rede e os programas que mais gastam.

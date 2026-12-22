@@ -18,7 +18,11 @@ Customize the taskbar, control your sound and see how your computer is doing. On
 
 <p align="center"><sub>Real Ascua windows on a sample desktop, with made-up data.</sub></p>
 
-## What it does
+## What is Ascua?
+
+Ascua is a free Windows app that brings together what usually takes three programs: changing how the taskbar looks, setting the volume of each app and seeing on the desktop how the computer is running. You control it from the fox next to the clock.
+
+## What is it for?
 
 - **Taskbar.** Eight styles: normal, transparent, glass, solid, islands, pills, floating and tabs. It can also hide while you are not using it.
 - **Dashboard.** A desktop panel with the time, processor, memory, graphics, disk, network and the heaviest programs.

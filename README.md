@@ -18,7 +18,11 @@ Personaliza la barra de tareas, controla el sonido y mira cómo va tu equipo. Un
 
 <p align="center"><sub>Ventanas reales de Ascua sobre un escritorio de muestra, con datos inventados.</sub></p>
 
-## Qué hace
+## ¿Qué es Ascua?
+
+Ascua es una aplicación gratuita para Windows que reúne en un solo lugar lo que normalmente pide tres programas: cambiar el aspecto de la barra de tareas, ajustar el volumen de cada aplicación y ver en el escritorio cómo está funcionando el equipo. Se controla desde el zorro que queda junto al reloj.
+
+## ¿Para qué sirve?
 
 - **Barra de tareas.** Ocho estilos: normal, transparente, vidrio, sólido, islas, píldoras, flotante y pestañas. También puede ocultarse mientras no la usas.
 - **Mirador.** Panel en el escritorio con hora, procesador, memoria, gráfica, disco, red y los programas que más gastan.
