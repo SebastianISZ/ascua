@@ -2468,6 +2468,31 @@ mod pruebas {
 
     #[test]
     #[ignore = "mide tiempos"]
+    fn cronometro_abrir() {
+        let mide = |n: &str, f: &mut dyn FnMut()| {
+            let a = std::time::Instant::now();
+            f();
+            println!("paso {n}: {:?}", a.elapsed());
+        };
+        for _ in 0..3 {
+            let (mut s, mut m) = (None, None);
+            mide("abrir salida", &mut || s = Audio::abrir(SALIDA));
+            mide("abrir micro", &mut || m = Audio::abrir(MICRO));
+            mide("releer salida", &mut || s.iter_mut().for_each(|a| a.leer()));
+            mide("releer micro", &mut || m.iter_mut().for_each(|a| a.leer()));
+        }
+        let mut i = de_muestra(0);
+        unsafe {
+            i.dibujar();
+            mide("13 cuadros a media fuerza", &mut || {
+                let l = i.l.as_mut().unwrap();
+                (0..13).for_each(|k| l.pastilla(&i.contenido, (200.0 + k as f64 * 16.0, 40.0 + k as f64 * 16.0), 20.0, false, FONDO(), 0.5));
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "mide tiempos"]
     fn cronometro_isla() {
         for (nombre, mut i) in vistas().into_iter().filter(|v| v.0.starts_with("pagina")) {
             unsafe {

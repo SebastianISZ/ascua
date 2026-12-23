@@ -648,6 +648,8 @@ impl Lienzo {
         let (cx, cy, hw, hh) = (an as f64 / 2.0, y0 as f64 + ph as f64 / 2.0, pw as f64 / 2.0, ph as f64 / 2.0);
         let (m, linea) = (r.ceil() as usize + 1, if crate::tema::oscuro() { 255.0 } else { 0.0 });
         let f = [16, 8, 0].map(|d| ((fondo >> d) & 255) as f64);
+        // Donde no hay curva ni borde el resultado solo depende del valor de cada canal: se calcula una vez.
+        let tabla = f.map(|f| std::array::from_fn::<u32, 256, _>(|c| (f + (c as f64 - f) * k).round() as u32));
         for (i, p) in self.px().iter_mut().enumerate() {
             let (x, y) = (i % an, i / an);
             if x < x0 || x >= x0 + pw || y < y0 || y >= y0 + ph {
@@ -655,8 +657,8 @@ impl Lienzo {
                 continue;
             }
             let (dx, dy) = ((x - x0).min(x0 + pw - 1 - x), (y - y0).min(y0 + ph - 1 - y));
-            if k >= 1.0 && dx.min(dy) as f64 >= g && (dx >= m || dy >= m) {
-                *p = 0xFF00_0000 | v[i] & 0x00FF_FFFF; // dentro no hay curva, borde ni mezcla
+            if dx.min(dy) as f64 >= g && (dx >= m || dy >= m) {
+                *p = (0..3).fold(255, |s, j| s << 8 | tabla[j][((v[i] >> (16 - 8 * j)) & 255) as usize]);
                 continue;
             }
             let d = if dx < m && dy < m { sdf(x as f64 + 0.5, y as f64 + 0.5, cx, cy, hw, hh, r) } else { -(dx.min(dy) as f64) - 0.5 };
@@ -856,6 +858,7 @@ mod pruebas {
     /// Las formas y el acabado, calculados pixel a pixel sin atajos: lo rapido tiene que dar exactamente lo mismo.
     #[test]
     fn los_atajos_del_dibujo_no_cambian_ni_un_pixel() {
+        let _turno = crate::tema::TURNO.lock().unwrap_or_else(|e| e.into_inner());
         let lenta = |px: f64, py: f64, cx: f64, cy: f64, hw: f64, hh: f64, r: f64| {
             let (qx, qy) = ((px - cx).abs() - (hw - r), (py - cy).abs() - (hh - r));
             qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
@@ -893,13 +896,30 @@ mod pruebas {
                 }
                 assert!(l.px() == &v[..], "forma {n} a escala {escala}: {x} {y} {an} {al} r={r} g={grosor}");
             }
-            // La pastilla, a plena fuerza (con atajo) y a una fuerza que redondea igual (sin el).
+            // La pastilla, a varias fuerzas: por dentro, la mezcla directa de cada canal.
             let v: Vec<u32> = (0..(w * h) as u32).map(|i| i.wrapping_mul(2_654_435_761) & 0xFF_FFFF).collect();
-            for abajo in [false, true] {
-                l.pastilla(&v, (130.0, 90.0), 28.0, abajo, 0x18_1411, 1.0);
-                let rapida = l.px().to_vec();
-                l.pastilla(&v, (130.0, 90.0), 28.0, abajo, 0x18_1411, 1.0 - 1e-9);
-                assert!(rapida == l.px(), "pastilla a escala {escala}");
+            for (abajo, k) in [(false, 1.0), (true, 1.0), (false, 0.37), (true, 0.0)] {
+                l.pastilla(&v, (130.0, 90.0), 28.0, abajo, 0x18_1411, k);
+                let (an, al, g) = (w as usize, h as usize, s.round().max(1.0));
+                let (mut pw, ph, r) = ((130.0 * s).round() as usize, (90.0 * s).round() as usize, 28.0 * s);
+                pw -= (an - pw) % 2;
+                let (x0, y0) = ((an - pw) / 2, if abajo { al - ph } else { 0 });
+                for (i, p) in l.px().iter().enumerate() {
+                    let (x, y) = (i % an, i / an);
+                    let bien = if x < x0 || x >= x0 + pw || y < y0 || y >= y0 + ph {
+                        0
+                    } else {
+                        let d = lenta(x as f64 + 0.5, y as f64 + 0.5, an as f64 / 2.0, y0 as f64 + ph as f64 / 2.0, pw as f64 / 2.0, ph as f64 / 2.0, r);
+                        let (a, b) = ((0.5 - d).clamp(0.0, 1.0), 0.16 * (d + g + 0.5).clamp(0.0, 1.0));
+                        let linea = if crate::tema::oscuro() { 255.0 } else { 0.0 };
+                        [16, 8, 0].iter().fold((a * 255.0).round() as u32, |u, q| {
+                            let f = ((0x18_1411u32 >> q) & 255) as f64;
+                            let c = f + (((v[i] >> q) & 255) as f64 - f) * k;
+                            u << 8 | ((c + (linea - c) * b) * a).round() as u32
+                        })
+                    };
+                    assert_eq!(*p, bien, "pastilla a escala {escala}, fuerza {k}, en {x},{y}");
+                }
             }
             let antes = l.px().to_vec();
             l.finalizar(16.0);

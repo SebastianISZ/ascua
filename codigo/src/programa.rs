@@ -35,7 +35,23 @@ unsafe fn elemento(ruta: &str, interfaz: &Guid) -> Option<Com> {
     obj(r, p)
 }
 
+///
+/// Leerlo del disco cuesta varios milisegundos y se pide cada vez que se abre la isla o el mezclador: se recuerda.
 pub unsafe fn nombre(ruta: &str) -> Option<String> {
+    static YA: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+    if let Some((_, n)) = YA.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|p| p.0 == ruta) {
+        return Some(n.clone());
+    }
+    let n = leer_nombre(ruta)?; // un fallo no se recuerda: puede ser pasajero
+    let mut ya = YA.lock().unwrap_or_else(|e| e.into_inner());
+    if ya.len() >= 64 {
+        ya.remove(0);
+    }
+    ya.push((ruta.to_string(), n.clone()));
+    Some(n)
+}
+
+unsafe fn leer_nombre(ruta: &str) -> Option<String> {
     if !ruta.starts_with(TIENDA) {
         return if ruta.is_empty() { None } else { descripcion(ruta) };
     }

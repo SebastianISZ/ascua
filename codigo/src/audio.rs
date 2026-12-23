@@ -138,6 +138,10 @@ fn duenio(pid: u32, procesos: &HashMap<u32, (u32, String)>) -> u32 {
     p
 }
 
+fn es_webview(ruta: &str) -> bool {
+    ruta.rsplit('\\').next().map_or(false, |f| f.eq_ignore_ascii_case(WEBVIEW))
+}
+
 unsafe fn lista_procesos() -> HashMap<u32, (u32, String)> {
     let mut m = HashMap::new();
     let foto = CreateToolhelp32Snapshot(2, 0);
@@ -188,11 +192,19 @@ pub unsafe fn leer_canales(d: &Com, activas: bool, nombres: &mut HashMap<u32, (S
         } else {
             let pid = leer_i32(&c, 14)? as u32;
             if !nombres.contains_key(&pid) {
-                let lista = procesos.get_or_insert_with(|| lista_procesos());
-                let real = duenio(pid, lista);
-                let ruta = programa::ruta_de(real);
-                let exe = lista.get(&real).map(|e| crate::procesos::sin_extension(&e.1)).unwrap_or_else(|| "Aplicación".into());
-                nombres.insert(pid, (programa::nombre(&ruta).unwrap_or(exe), ruta));
+                let propia = programa::ruta_de(pid);
+                let quien = match programa::nombre(&propia).filter(|_| !es_webview(&propia)) {
+                    Some(n) => (n, propia),
+                    // Solo una pieza web de otro programa, o uno sin nombre, necesita la lista de procesos, que es cara.
+                    None => {
+                        let lista = procesos.get_or_insert_with(|| lista_procesos());
+                        let real = duenio(pid, lista);
+                        let ruta = programa::ruta_de(real);
+                        let exe = lista.get(&real).map(|e| crate::procesos::sin_extension(&e.1)).unwrap_or_else(|| "Aplicación".into());
+                        (programa::nombre(&ruta).unwrap_or(exe), ruta)
+                    }
+                };
+                nombres.insert(pid, quien);
             }
             nombres[&pid].clone()
         };
@@ -316,6 +328,12 @@ impl Audio {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn una_pieza_web_se_reconoce_por_su_archivo() {
+        assert!(es_webview(&format!("C:\\Programas\\{}", WEBVIEW.to_uppercase())));
+        assert!(!es_webview("C:\\Programas\\juego.exe") && !es_webview("") && !es_webview("shell:AppsFolder\\Musica!App"));
+    }
 
     #[test]
     fn el_componente_web_toma_el_nombre_de_su_aplicacion() {
