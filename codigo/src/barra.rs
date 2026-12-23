@@ -6,7 +6,7 @@
 
 use crate::win::*;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub const NORMAL: u8 = 0;
 pub const TRANSPARENTE: u8 = 1;
@@ -101,6 +101,37 @@ pub unsafe fn aplicar(modo: u8) {
 
 pub use crate::config::OPACIDAD;
 static NIVEL: AtomicU8 = AtomicU8::new(0);
+/// true mientras la copia nitida de los iconos (`nitidez.rs`) esta puesta sobre la barra principal.
+static COPIA: AtomicBool = AtomicBool::new(false);
+
+/// Lo que se ve de la barra. Sin su copia de iconos se queda opaca: transparente, se verian apagados con todo lo demas.
+fn alfa(nivel: u8, placa: bool, copia: bool) -> u8 {
+    let n = (nivel as usize).min(OPACIDAD.len() - 1);
+    match (copia, placa) {
+        (false, _) => 255,
+        (true, true) => PLACA[n].0,
+        (true, false) => OPACIDAD[n],
+    }
+}
+
+/// `clave`: nivel y, en el bit 4, si hay placa. La copia solo existe en la barra principal; las demas siguen opacas.
+unsafe fn poner_alfa(h: HWND, clave: u8) {
+    let principal = h == FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+    SetLayeredWindowAttributes(h, 0, alfa(clave & 15, clave & 16 != 0, principal && COPIA.load(Ordering::Relaxed)), 2); // LWA_ALPHA
+}
+
+/// La copia de los iconos aparecio o se quito: la transparencia la acompana en el acto.
+pub unsafe fn copia(lista: bool) {
+    let clave = NIVEL.load(Ordering::Relaxed);
+    if COPIA.swap(lista, Ordering::Relaxed) == lista || clave & 15 == 0 {
+        return;
+    }
+    for h in barras() {
+        if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_LAYERED != 0 {
+            poner_alfa(h, clave);
+        }
+    }
+}
 
 /// Con cada nivel de transparencia, lo que se ve de la propia barra y la fuerza de la placa de color que va debajo (`filo.rs`).
 /// La barra queda tan tenue porque sus iconos los pone `nitidez.rs`; entre las dos suman la opacidad de `OPACIDAD`.
@@ -126,7 +157,7 @@ pub unsafe fn opacidad(nivel: u8, placa: bool) {
             SetWindowLongW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as i32);
         }
         if falta || clave != previo {
-            SetLayeredWindowAttributes(h, 0, if placa { PLACA[nivel as usize].0 } else { OPACIDAD[nivel as usize] }, 2); // LWA_ALPHA
+            poner_alfa(h, clave);
         }
     }
 }
@@ -162,6 +193,16 @@ pub unsafe fn recuperar() {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Fallo: si la copia de los iconos faltaba, la barra quedaba transparente y todo se veia apagado.
+    #[test]
+    fn sin_la_copia_de_los_iconos_la_barra_queda_opaca() {
+        for nivel in 0..OPACIDAD.len() as u8 {
+            assert_eq!((alfa(nivel, true, false), alfa(nivel, false, false)), (255, 255));
+            assert_eq!((alfa(nivel, true, true), alfa(nivel, false, true)), (PLACA[nivel as usize].0, OPACIDAD[nivel as usize]));
+        }
+        assert_eq!(alfa(200, true, true), PLACA[PLACA.len() - 1].0);
+    }
 
     #[test]
     fn la_barra_y_su_placa_suman_la_transparencia_elegida() {

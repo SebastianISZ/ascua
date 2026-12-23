@@ -245,7 +245,9 @@ fn leer_fondo() -> bool {
                         // Sin saber que fondo es (`motor` a secas) o sin color (aun cargando) no se guarda nada.
                         if let Some(t) = t.filter(|_| huella.starts_with("motor|")) {
                             // Si no se puede escribir, el color vale mientras Ascua siga abierta.
-                            let _ = std::fs::write(&archivo, anotar(&guardados, &huella, t));
+                            // Aparte y luego se renombra: un corte a medias no deja el archivo roto.
+                            let tmp = archivo.with_extension("tmp");
+                            let _ = std::fs::write(&tmp, anotar(&guardados, &huella, t)).and_then(|_| std::fs::rename(&tmp, &archivo));
                         }
                         t
                     }

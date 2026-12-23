@@ -117,6 +117,7 @@ impl Nitidez {
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             self.encima(barra);
         }
+        crate::barra::copia(self.visible);
     }
 
     pub unsafe fn ocultar(&mut self) {
@@ -126,13 +127,18 @@ impl Nitidez {
         if let Ok(mut c) = self.capa.lock() {
             *c = None; // la que estuviera en camino ya no vale
         }
+        crate::barra::copia(false);
     }
 
     /// Lleva a la pantalla la ultima imagen, justo encima de la barra.
     pub unsafe fn presentar(&mut self, barra: HWND) {
         let Some(c) = self.capa.lock().ok().and_then(|mut c| c.take()) else { return self.encima(barra) };
+        // Una imagen sin un solo trazo (la barra aun sin pintar) no sirve de copia; si no, fallar la esconde.
+        if !sirve(&c.px) {
+            return self.ocultar();
+        }
         let (ancho, alto) = (c.sitio.2 - c.sitio.0, c.sitio.3 - c.sitio.1);
-        let Some(f) = Foto::nueva(ancho, alto) else { return };
+        let Some(f) = Foto::nueva(ancho, alto) else { return self.ocultar() };
         std::slice::from_raw_parts_mut(f.bits, c.px.len()).copy_from_slice(&c.px);
         let (mut pos, mut tam, mut origen) = (POINT { x: c.sitio.0, y: c.sitio.1 }, SIZE { cx: ancho, cy: alto }, POINT { x: 0, y: 0 });
         let mut mezcla = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA };
@@ -141,8 +147,11 @@ impl Nitidez {
             if !std::mem::replace(&mut self.visible, true) {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
+        } else {
+            return self.ocultar(); // sin imagen nueva no se deja la vieja: la barra vuelve a opaca y se reintenta
         }
         self.encima(barra);
+        crate::barra::copia(true);
     }
 
     /// Lo que tape la barra (Inicio, un juego) tapa tambien los iconos.
@@ -159,8 +168,14 @@ impl Drop for Nitidez {
     fn drop(&mut self) {
         unsafe {
             DestroyWindow(self.hwnd);
+            crate::barra::copia(false);
         }
     }
+}
+
+/// true si la imagen separada tiene algun trazo solido.
+fn sirve(px: &[u32]) -> bool {
+    px.iter().any(|c| c >> 24 > 128)
 }
 
 /// Imagen en memoria de un tamano fijo.
@@ -350,6 +365,12 @@ mod pruebas {
             n.pedir(p);
             assert!(llega(&n), "otra vez, con la barra igual");
         }
+    }
+
+    #[test]
+    fn una_imagen_vacia_no_vale_como_copia() {
+        assert!(!sirve(&[]) && !sirve(&[0; 9]) && !sirve(&[0x4000_0000]));
+        assert!(sirve(&separar(&barra(), 200, &[z(0, 0, 200, 48)])));
     }
 
     #[test]
