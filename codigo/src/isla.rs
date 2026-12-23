@@ -243,6 +243,8 @@ pub struct Isla {
     mes: (i64, i64),
     campo: String,
     cursor: usize,
+    /// Primera mitad de un emoji recien tecleado: Windows lo manda en dos mensajes.
+    medio: u32,
     nota: i64,
     primera: usize,
     /// None hasta la primera lectura.
@@ -448,7 +450,7 @@ impl Isla {
 
     fn de(hwnd: HWND, esc: f64, agenda: Agenda) -> Isla {
         let cero = (ALTO, ALTO);
-        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, tiempo_ms: 0, sin_red: false, guardando: false, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
+        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, tiempo_ms: 0, sin_red: false, guardando: false, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, medio: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
     }
 
     // ---- lo que le cuenta Ascua ----
@@ -638,6 +640,15 @@ impl Isla {
         });
     }
 
+    fn poner_ciudad(&mut self, c: Ciudad) {
+        (self.agenda.ciudad, self.tiempo, self.buscando, self.sin_red) = (Some(c), None, false, false);
+        // Mientras se buscaba pudo irse a otra pestana: lo que se escriba alli no se toca.
+        if self.pagina == P_CLIMA {
+            self.campo.clear();
+            self.cursor = 0;
+        }
+    }
+
     unsafe fn recibir(&mut self) {
         let v = std::mem::take(&mut *self.llega.lock().unwrap_or_else(|e| e.into_inner()));
         for r in v {
@@ -649,15 +660,15 @@ impl Isla {
                 }
                 Respuesta::Tiempo(..) => self.sin_red = true,
                 Respuesta::Ciudad(Some(Some(c))) => {
-                    (self.agenda.ciudad, self.tiempo, self.buscando, self.sin_red) = (Some(c), None, false, false);
-                    self.campo.clear();
-                    self.cursor = 0;
+                    self.poner_ciudad(c);
                     self.agenda.guardar();
                     self.pedir_tiempo(GetTickCount64());
                 }
                 Respuesta::Ciudad(r) => {
                     self.buscando = false;
-                    self.fallo = if r.is_none() { "No hay conexión a internet" } else { "No conozco esa ciudad. Prueba con otra cercana." };
+                    if self.pagina == P_CLIMA {
+                        self.fallo = if r.is_none() { "No hay conexión a internet" } else { "No conozco esa ciudad. Prueba con otra cercana." };
+                    }
                 }
                 Respuesta::Abierto(bien) => {
                     if !bien && self.pagina == P_ESTANTE {
@@ -1787,6 +1798,15 @@ impl Isla {
     }
 
     fn letra(&mut self, c: u32) {
+        let medio = std::mem::take(&mut self.medio);
+        let c = match c {
+            0xD800..=0xDBFF => {
+                self.medio = c;
+                return;
+            }
+            0xDC00..=0xDFFF if medio != 0 => 0x1_0000 + ((medio - 0xD800) << 10) + (c - 0xDC00),
+            _ => c,
+        };
         let mut v: Vec<char> = self.campo.chars().collect();
         match char::from_u32(c) {
             Some('\u{8}') if self.cursor > 0 => {
@@ -2204,6 +2224,42 @@ mod pruebas {
                 i.latido(true);
                 assert!(i.tiempo.is_none() && i.resumen().1.is_none());
             }
+        }
+    }
+
+    #[test]
+    fn se_pueden_escribir_emojis() {
+        unsafe {
+            let mut i = de_muestra(P_NOTAS);
+            (i.campo, i.cursor, i.foco) = (String::new(), 0, Some(Boton::Campo));
+            // a, emoji, b; medio emoji suelto y otra letra.
+            for c in ['a' as usize, 0xD83D, 0xDE0A, 'b' as usize, 0xD83D, 'c' as usize, 0xDE0A] {
+                i.mensaje(WM_CHAR, c, 0);
+            }
+            assert_eq!((i.campo.as_str(), i.cursor), ("a\u{1F60A}bc", 4));
+            i.cursor = 2;
+            i.mensaje(WM_CHAR, 8, 0);
+            assert_eq!((i.campo.as_str(), i.cursor), ("abc", 1), "se borra entero");
+        }
+    }
+
+    #[test]
+    fn la_ciudad_que_llega_tarde_no_toca_otra_pestana() {
+        unsafe {
+            let mut i = de_muestra(P_NOTAS);
+            let c = Ciudad { lat: 1.0, lon: 2.0, nombre: "Aquí".into() };
+            (i.campo, i.cursor, i.fallo, i.buscando) = ("a medias".into(), 3, "", true);
+            i.llega.lock().unwrap().push(Respuesta::Ciudad(Some(None)));
+            i.recibir();
+            assert_eq!((i.campo.as_str(), i.cursor, i.fallo, i.buscando), ("a medias", 3, "", false));
+            i.poner_ciudad(c.clone());
+            assert!(i.agenda.ciudad == Some(c.clone()) && i.campo == "a medias" && i.cursor == 3);
+            i.pagina = P_CLIMA;
+            i.poner_ciudad(c);
+            assert!(i.campo.is_empty() && i.cursor == 0);
+            i.llega.lock().unwrap().push(Respuesta::Ciudad(None));
+            i.recibir();
+            assert_eq!(i.fallo, "No hay conexión a internet");
         }
     }
 

@@ -162,6 +162,8 @@ impl Agenda {
         }
         let i = self.lista.partition_point(|r| r.cuando <= cuando);
         self.lista.insert(i, Recordatorio { cuando, texto });
+        // Si el reloj se atraso (viaje, cambio de hora), «ya avisado hasta» queda en el futuro y este no sonaria.
+        self.avisado = self.avisado.min(cuando - 1);
         true
     }
 
@@ -274,6 +276,19 @@ pub fn primer_dia() -> i64 {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn con_el_reloj_atrasado_los_recordatorios_suenan_una_vez() {
+        let mut g = Agenda::default();
+        g.anadir(900, "a las 15:00");
+        assert_eq!(g.por_avisar(900).len(), 1);
+        g.lista.clear();
+        g.anadir(840, "a las 14:00");
+        assert_eq!((g.por_avisar(839).len(), g.por_avisar(840).len(), g.por_avisar(841).len()), (0, 1, 0));
+        // Sin atrasos, anadir uno no repite los ya avisados.
+        g.anadir(1000, "mas tarde");
+        assert_eq!((g.por_avisar(850).len(), g.por_avisar(1000).len()), (0, 1));
+    }
 
     #[test]
     fn las_fechas_van_y_vuelven() {
