@@ -25,6 +25,8 @@ pub struct Pedido {
     pub sitio: Sitio,
     /// Los pixeles que pone la barra (con esquinas redondas, varias tiras): fuera de ellos no se dibuja.
     pub zonas: Vec<RECT>,
+    /// La pone `pedir`: cambia mientras la capa no esta a la vista, para que el hilo no calle por «nada se movio».
+    pub ronda: u32,
 }
 
 struct Capa {
@@ -41,6 +43,7 @@ pub struct Nitidez {
     puesta: Option<Sitio>,
     pub ritmo: u32,
     vivo_hasta: u64,
+    ronda: u32,
 }
 
 impl Nitidez {
@@ -82,7 +85,7 @@ impl Nitidez {
                 PostMessageW(avisar as HWND, msg, 0, 0);
             }
         });
-        Nitidez { hwnd, tx, capa, visible: false, puesta: None, ritmo: 0, vivo_hasta: 0 }
+        Nitidez { hwnd, tx, capa, visible: false, puesta: None, ritmo: 0, vivo_hasta: 0, ronda: 0 }
     }
 
     /// Algo se mueve en la barra: durante un momento se mira a menudo.
@@ -91,7 +94,12 @@ impl Nitidez {
     }
 
     /// Pide una imagen nueva y devuelve cada cuanto conviene pedirla.
-    pub unsafe fn pedir(&mut self, p: Pedido) -> u32 {
+    pub unsafe fn pedir(&mut self, mut p: Pedido) -> u32 {
+        // Escondida, o con una imagen que se perdio por el camino, hay que rehacerla aunque la barra este igual.
+        if !self.visible {
+            self.ronda = self.ronda.wrapping_add(1);
+        }
+        p.ronda = self.ronda;
         let mut c = POINT::default();
         let s = p.sitio;
         if GetCursorPos(&mut c) != 0 && c.x >= s.0 && c.x < s.2 && c.y >= s.1 && c.y < s.3 {
@@ -323,6 +331,27 @@ mod pruebas {
         assert_eq!((v[8 * 200 + 70] >> 24, v[8], v[3 * 200 + 70]), (255, 0, 0));
     }
 
+    /// Fallo: tras esconderse, la capa no volvia hasta que algo cambiara en la barra, y quedaban los iconos apagados.
+    #[test]
+    #[ignore = "lee la barra real"]
+    fn escondida_vuelve_a_dibujarse_aunque_la_barra_no_cambie() {
+        unsafe {
+            let h = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+            assert!(!h.is_null());
+            let mut n = Nitidez::nueva(&w("STATIC"), null_mut(), h, 0x8001);
+            let p = Pedido { barra: h as usize, sitio: (0, 0, 200, 48), zonas: vec![z(0, 0, 200, 48)], ronda: 0 };
+            let llega = |n: &Nitidez| (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                n.capa.lock().unwrap().take().is_some()
+            });
+            n.pedir(p.clone());
+            assert!(llega(&n), "la primera imagen");
+            n.ocultar();
+            n.pedir(p);
+            assert!(llega(&n), "otra vez, con la barra igual");
+        }
+    }
+
     #[test]
     fn girar_dos_veces_deja_la_imagen_igual() {
         let px: Vec<u32> = (0..12).collect();
@@ -346,7 +375,7 @@ mod pruebas {
             let h = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
             let mut r = RECT::default();
             assert!(GetWindowRect(h, &mut r) != 0);
-            let p = Pedido { barra: h as usize, sitio: (r.left, r.top, r.right, r.bottom), zonas: vec![z(0, 0, r.right - r.left, r.bottom - r.top)] };
+            let p = Pedido { barra: h as usize, sitio: (r.left, r.top, r.right, r.bottom), zonas: vec![z(0, 0, r.right - r.left, r.bottom - r.top)], ronda: 0 };
             let f = Foto::nueva(r.right - r.left, r.bottom - r.top).unwrap();
             let gasto = || {
                 let mut t = [0u64; 4];

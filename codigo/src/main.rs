@@ -410,7 +410,7 @@ unsafe fn cuidar_iconos(e: &mut Estado, visible: Option<(HWND, RECT)>) {
     } else {
         recorte::caja(modo, alto, e.esc, recorte::arriba(&r)).enteros(&e.bloques, alto, recorte::grosor(e.esc))
     };
-    let ritmo = n.pedir(nitidez::Pedido { barra: h as usize, sitio: (r.left, r.top, r.right, r.bottom), zonas });
+    let ritmo = n.pedir(nitidez::Pedido { barra: h as usize, sitio: (r.left, r.top, r.right, r.bottom), zonas, ronda: 0 });
     if ritmo != n.ritmo {
         n.ritmo = ritmo;
         SetTimer(e.hwnd, RELOJ_ICONOS, ritmo, null_mut());
