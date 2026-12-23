@@ -21,6 +21,9 @@ static TONO_S: AtomicU32 = AtomicU32::new(0);
 static ACENTOS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 const BRASA: [Color; 8] = [NARANJA, rgb(217, 119, 6), rgb(184, 74, 14), rgb(156, 61, 8), NARANJA, rgb(217, 119, 6), rgb(255, 140, 80), rgb(255, 227, 200)];
 static PROXIMA: AtomicU64 = AtomicU64::new(0);
+/// Las pruebas que cambian los colores y las que comparan dibujos van de una en una.
+#[cfg(test)]
+pub static TURNO: Mutex<()> = Mutex::new(());
 static HUELLA: Mutex<String> = Mutex::new(String::new());
 /// Fondo animado que habia la ultima vez que se miro.
 static VISTO: Mutex<String> = Mutex::new(String::new());
@@ -645,6 +648,7 @@ mod pruebas {
     /// WCAG AA (4,5:1) de todos los textos sobre todas las superficies, en claro y oscuro y con cada tono del selector.
     #[test]
     fn los_textos_se_leen_en_los_dos_temas_y_con_todos_los_tonos() {
+        let _turno = TURNO.lock().unwrap_or_else(|e| e.into_inner());
         let mut tonos = vec![None];
         for (_, hex) in crate::config::TONOS {
             let v = u32::from_str_radix(&hex[1..], 16).unwrap();

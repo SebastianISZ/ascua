@@ -34,12 +34,17 @@ pub struct Lienzo {
     /// Fondo de vidrio ya compuesto (vacio: fondo liso).
     pub vidrio: Vec<u32>,
     fuentes: Vec<HGDIOBJ>,
+    /// Lo unico que se puede pintar ahora, en pixeles (x0, y0, x1, y1). Normalmente, todo el lienzo.
+    corte: (i32, i32, i32, i32),
 }
 
 fn sdf(px: f64, py: f64, cx: f64, cy: f64, hw: f64, hh: f64, r: f64) -> f64 {
     let qx = (px - cx).abs() - (hw - r);
     let qy = (py - cy).abs() - (hh - r);
-    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+    // La raiz solo hace falta en las esquinas; en lados e interior una de las dos es cero y la suma da lo mismo.
+    let (ax, ay) = (qx.max(0.0), qy.max(0.0));
+    let fuera = if ax > 0.0 && ay > 0.0 { ax.hypot(ay) } else { ax + ay };
+    fuera + qx.max(qy).min(0.0) - r
 }
 
 impl Lienzo {
@@ -68,12 +73,26 @@ impl Lienzo {
                 CreateFontW(-((px * escala).round() as i32), 0, 0, 0, peso, 0, 0, 0, 1, 4, 0, 4, 0, cara.as_ptr())
             };
             let fuentes = vec![f(14.0, 400), f(14.0, 600), f(12.0, 400), f(16.0, 600), f(26.0, 600), f(11.0, 400), f(13.0, 600), f(20.0, 600), f(44.0, 600)];
-            Some(Lienzo { dc, bmp, bits: bits as *mut u32, ancho, alto, s: escala, foco: false, crudo: false, vidrio: Vec::new(), fuentes })
+            Some(Lienzo { dc, bmp, bits: bits as *mut u32, ancho, alto, s: escala, foco: false, crudo: false, vidrio: Vec::new(), fuentes, corte: (0, 0, ancho, alto) })
         }
     }
 
     pub fn dc(&self) -> HDC {
         self.dc
+    }
+
+    /// Limita lo que se pinta a un rectangulo (unidades de diseno); None vuelve a dejar todo el lienzo.
+    pub fn recortar(&mut self, zona: Option<(f64, f64, f64, f64)>) {
+        self.corte = zona.map_or((0, 0, self.ancho, self.alto), |(x, y, w, h)| {
+            let r = self.rect_win(x, y, w, h);
+            (r.left, r.top, r.right, r.bottom)
+        });
+        unsafe {
+            SelectClipRgn(self.dc, std::ptr::null_mut());
+            if zona.is_some() {
+                IntersectClipRect(self.dc, self.corte.0, self.corte.1, self.corte.2, self.corte.3);
+            }
+        }
     }
 
     fn px(&mut self) -> &mut [u32] {
@@ -89,10 +108,16 @@ impl Lienzo {
     /// Fondo de la ventana: su vidrio si lo tiene; si no, el color liso.
     pub fn fondo(&mut self, c: Color) {
         let v = std::mem::take(&mut self.vidrio);
-        if v.len() == self.px().len() {
-            self.px().copy_from_slice(&v);
-        } else {
-            self.limpiar(c);
+        let (x0, y0, x1, y1) = self.corte;
+        let (an, hay) = (self.ancho as usize, v.len() == self.px().len());
+        let px = self.px();
+        for y in y0 as usize..y1 as usize {
+            let fila = y * an + x0 as usize..y * an + x1 as usize;
+            if hay {
+                px[fila.clone()].copy_from_slice(&v[fila]);
+            } else {
+                px[fila].fill(c);
+            }
         }
         self.vidrio = v;
     }
@@ -121,17 +146,26 @@ impl Lienzo {
         let s = self.s;
         let (cx, cy, hw, hh, rr) = ((x + ancho / 2.0) * s, (y + alto / 2.0) * s, ancho * s / 2.0, alto * s / 2.0, r * s);
         let g = grosor * s;
-        let (w, h) = (self.ancho, self.alto);
-        let x0 = ((cx - hw).floor() as i32 - 1).max(0);
-        let x1 = ((cx + hw).ceil() as i32 + 1).min(w);
-        let y0 = ((cy - hh).floor() as i32 - 1).max(0);
-        let y1 = ((cy + hh).ceil() as i32 + 1).min(h);
+        let w = self.ancho;
+        let x0 = ((cx - hw).floor() as i32 - 1).max(self.corte.0);
+        let x1 = ((cx + hw).ceil() as i32 + 1).min(self.corte.2);
+        let y0 = ((cy - hh).floor() as i32 - 1).max(self.corte.1);
+        let y1 = ((cy + hh).ceil() as i32 + 1).min(self.corte.3);
         let (y0, y1) = (y0.max((filas.0 * s).round() as i32), y1.min((filas.1 * s).round() as i32));
         let (cr, cg, cb) = (((c >> 16) & 255) as f64, ((c >> 8) & 255) as f64, (c & 255) as f64);
         let px = self.px();
         for yy in y0..y1 {
             let a = a.0 + (a.1 - a.0) * ((yy as f64 + 0.5 - (cy - hh)) / (2.0 * hh).max(1.0)).clamp(0.0, 1.0);
-            for xx in x0..x1 {
+            // En un contorno, el hueco del centro no se pinta: se salta entero.
+            let recto = g > 0.0 && (yy as f64 + 0.5 - cy).abs() <= hh - rr.max(g + 1.0);
+            let (hueco0, hueco1) = if recto { ((cx - hw + g + 1.0).ceil() as i32, (cx + hw - g - 1.0).floor() as i32) } else { (0, 0) };
+            let mut xx = x0 - 1;
+            while xx + 1 < x1 {
+                xx += 1;
+                if xx >= hueco0 && xx < hueco1 {
+                    xx = hueco1 - 1;
+                    continue;
+                }
                 let d = sdf(xx as f64 + 0.5, yy as f64 + 0.5, cx, cy, hw, hh, rr);
                 let mut cob = (0.5 - d).clamp(0.0, 1.0);
                 if g > 0.0 {
@@ -142,6 +176,10 @@ impl Lienzo {
                     continue;
                 }
                 let p = &mut px[(yy * w + xx) as usize];
+                if t >= 1.0 {
+                    *p = c & 0x00FF_FFFF; // opaco: no hay nada que mezclar
+                    continue;
+                }
                 let (pr, pg, pb) = (((*p >> 16) & 255) as f64, ((*p >> 8) & 255) as f64, (*p & 255) as f64);
                 let nr = pr + (cr - pr) * t;
                 let ng = pg + (cg - pg) * t;
@@ -214,11 +252,11 @@ impl Lienzo {
     pub fn rrect_deg(&mut self, x: f64, y: f64, ancho: f64, alto: f64, r: f64, c1: Color, c2: Color, a: f64) {
         let s = self.s;
         let (cx, cy, hw, hh, rr) = ((x + ancho / 2.0) * s, (y + alto / 2.0) * s, ancho * s / 2.0, alto * s / 2.0, r * s);
-        let (w, h) = (self.ancho, self.alto);
-        let x0 = ((cx - hw).floor() as i32 - 1).max(0);
-        let x1 = ((cx + hw).ceil() as i32 + 1).min(w);
-        let y0 = ((cy - hh).floor() as i32 - 1).max(0);
-        let y1 = ((cy + hh).ceil() as i32 + 1).min(h);
+        let w = self.ancho;
+        let x0 = ((cx - hw).floor() as i32 - 1).max(self.corte.0);
+        let x1 = ((cx + hw).ceil() as i32 + 1).min(self.corte.2);
+        let y0 = ((cy - hh).floor() as i32 - 1).max(self.corte.1);
+        let y1 = ((cy + hh).ceil() as i32 + 1).min(self.corte.3);
         let canal = |c: Color| (((c >> 16) & 255) as f64, ((c >> 8) & 255) as f64, (c & 255) as f64);
         let ((r1, g1, b1), (r2, g2, b2)) = (canal(c1), canal(c2));
         let px = self.px();
@@ -242,11 +280,11 @@ impl Lienzo {
     pub fn brillo(&mut self, cx: f64, cy: f64, r: f64, c: Color, a: f64) {
         let s = self.s;
         let (cxp, cyp, rp) = (cx * s, cy * s, r * s);
-        let (w, h) = (self.ancho, self.alto);
-        let x0 = ((cxp - rp).floor() as i32).max(0);
-        let x1 = ((cxp + rp).ceil() as i32).min(w);
-        let y0 = ((cyp - rp).floor() as i32).max(0);
-        let y1 = ((cyp + rp).ceil() as i32).min(h);
+        let w = self.ancho;
+        let x0 = ((cxp - rp).floor() as i32).max(self.corte.0);
+        let x1 = ((cxp + rp).ceil() as i32).min(self.corte.2);
+        let y0 = ((cyp - rp).floor() as i32).max(self.corte.1);
+        let y1 = ((cyp + rp).ceil() as i32).min(self.corte.3);
         let (cr, cg, cb) = (((c >> 16) & 255) as f64, ((c >> 8) & 255) as f64, (c & 255) as f64);
         let px = self.px();
         for yy in y0..y1 {
@@ -417,6 +455,10 @@ impl Lienzo {
         let n = (tam * s).ceil() as usize + 3;
         let claro = crate::tema::luz(c) > 0.35;
         let (alto, bajo) = if claro { (mezcla(c, 0xFF_FFFF, 0.34), mezcla(c, 0, 0.12)) } else { (mezcla(c, 0xFF_FFFF, 0.14), c) };
+        let corte = self.corte;
+        if ox as i32 >= corte.2 || oy as i32 >= corte.3 || ox as i32 + n as i32 <= corte.0 || oy as i32 + n as i32 <= corte.1 {
+            return;
+        }
         let baja = ((e * s * 0.7).round() as usize).max(1) * n;
         let mut detras = vec![0f32; n * n];
         let mut i = 0;
@@ -431,7 +473,7 @@ impl Lienzo {
             }
             for j in 0..n * n {
                 let (px, py) = (ox as i64 + (j % n) as i64, oy as i64 + (j / n) as i64);
-                if px < 0 || py < 0 || px >= self.ancho as i64 || py >= self.alto as i64 {
+                if px < corte.0 as i64 || py < corte.1 as i64 || px >= corte.2 as i64 || py >= corte.3 as i64 {
                     continue;
                 }
                 let t = ((j / n) as f64 / n as f64).clamp(0.0, 1.0);
@@ -463,9 +505,17 @@ impl Lienzo {
     /// Rellena polígonos (coordenadas en píxeles) con la regla par-impar y mezcla con el color `c`.
     fn rellenar_par_impar(&mut self, pol: &[Vec<(f64, f64)>], c: Color, muestras: usize, opacidad: f64) {
         let (w, h) = (self.ancho as usize, self.alto as usize);
+        let (x0, y0, x1, y1) = self.corte;
+        let caja = pol.iter().flatten().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |c, p| (c.0.min(p.0), c.1.min(p.1), c.2.max(p.0), c.3.max(p.1)));
+        if caja.0 > x1 as f64 || caja.1 > y1 as f64 || caja.2 < x0 as f64 || caja.3 < y0 as f64 {
+            return;
+        }
         let px = self.px();
         barrer(pol, w, h, muestras, |fila, acc| {
-            for (i, a) in acc.iter().enumerate().filter(|e| *e.1 > 0.002) {
+            if fila < y0 as usize || fila >= y1 as usize {
+                return;
+            }
+            for (i, a) in acc.iter().enumerate().take(x1 as usize).skip(x0 as usize).filter(|e| *e.1 > 0.002) {
                 let p = &mut px[fila * w + i];
                 *p = mezcla(*p, c, (*a as f64).min(1.0) * opacidad);
             }
@@ -475,6 +525,9 @@ impl Lienzo {
     pub fn copiar(&mut self, x: f64, y: f64, w: f64, h: f64) -> Vec<u32> {
         let (px0, py0, pw, ph) = self.rect_px(x, y, w, h);
         let a = self.ancho as usize;
+        unsafe {
+            GdiFlush(); // el texto pendiente tambien se copia
+        }
         let p = self.px();
         let mut v = Vec::with_capacity(pw * ph);
         for yy in py0..py0 + ph {
@@ -541,15 +594,23 @@ impl Lienzo {
 
     /// Convierte lo dibujado en pixeles premultiplicados con alfa por pixel (esquinas suaves y borde de 1 px).
     pub fn finalizar(&mut self, radio: f64) {
+        unsafe {
+            GdiFlush(); // el texto que Windows tenga pendiente va antes: si no, quedaria sin acabar
+        }
         let (w, h, s) = (self.ancho as usize, self.alto as usize, self.s);
         let r = radio * s;
         let (fw, fh) = (w as f64, h as f64);
         let margen = r.ceil() as usize + 2;
+        let c = self.corte;
         let px = self.px();
-        for y in 0..h {
-            for x in 0..w {
+        for y in c.1 as usize..c.3 as usize {
+            for x in c.0 as usize..c.2 as usize {
                 let p = &mut px[y * w + x];
                 let v = *p & 0x00FF_FFFF;
+                if x >= margen && x < w - margen && y >= margen && y < h - margen {
+                    *p = 0xFF00_0000 | v; // dentro no hay borde que calcular
+                    continue;
+                }
                 let (mut rr, mut gg, mut bb) = (((v >> 16) & 255) as f64, ((v >> 8) & 255) as f64, (v & 255) as f64);
                 let mut a = 255.0;
                 if x < margen || x >= w - margen || y < margen || y >= h - margen {
@@ -594,6 +655,10 @@ impl Lienzo {
                 continue;
             }
             let (dx, dy) = ((x - x0).min(x0 + pw - 1 - x), (y - y0).min(y0 + ph - 1 - y));
+            if k >= 1.0 && dx.min(dy) as f64 >= g && (dx >= m || dy >= m) {
+                *p = 0xFF00_0000 | v[i] & 0x00FF_FFFF; // dentro no hay curva, borde ni mezcla
+                continue;
+            }
             let d = if dx < m && dy < m { sdf(x as f64 + 0.5, y as f64 + 0.5, cx, cy, hw, hh, r) } else { -(dx.min(dy) as f64) - 0.5 };
             let a = (0.5 - d).clamp(0.0, 1.0);
             let b = 0.16 * (d + g + 0.5).clamp(0.0, 1.0);
@@ -787,6 +852,66 @@ fn formas_iconos() -> &'static Vec<Vec<(f64, Vec<Vec<(f64, f64)>>)>> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// Las formas y el acabado, calculados pixel a pixel sin atajos: lo rapido tiene que dar exactamente lo mismo.
+    #[test]
+    fn los_atajos_del_dibujo_no_cambian_ni_un_pixel() {
+        let lenta = |px: f64, py: f64, cx: f64, cy: f64, hw: f64, hh: f64, r: f64| {
+            let (qx, qy) = ((px - cx).abs() - (hw - r), (py - cy).abs() - (hh - r));
+            qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+        };
+        let mut semilla = 7u64;
+        let mut azar = |hasta: f64| {
+            semilla = semilla.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (semilla >> 33) as f64 / (1u64 << 31) as f64 * hasta
+        };
+        for escala in [1.0, 1.25, 1.5] {
+            let mut l = Lienzo::nuevo(160, 120, escala).expect("lienzo");
+            let (w, h, s) = (l.ancho, l.alto, l.s);
+            for n in 0..1500 {
+                l.limpiar(azar(16_777_215.0) as u32);
+                let mut v = l.px().to_vec();
+                let (x, y, an, al) = (azar(150.0) - 10.0, azar(110.0) - 10.0, 1.0 + azar(150.0), 1.0 + azar(110.0));
+                let (r, c) = (azar(an.min(al) / 2.0), azar(16_777_215.0) as u32);
+                let a = if n % 3 == 0 { (1.0, 1.0) } else { (azar(1.0), azar(1.0)) };
+                let grosor = if n % 2 == 0 { 0.0 } else { azar(4.0) };
+                l.forma(x, y, an, al, r, c, a, grosor, (f64::MIN, f64::MAX));
+                let (cx, cy, hw, hh, rr, g) = ((x + an / 2.0) * s, (y + al / 2.0) * s, an * s / 2.0, al * s / 2.0, r * s, grosor * s);
+                for yy in ((cy - hh).floor() as i32 - 1).max(0)..((cy + hh).ceil() as i32 + 1).min(h) {
+                    let a = a.0 + (a.1 - a.0) * ((yy as f64 + 0.5 - (cy - hh)) / (2.0 * hh).max(1.0)).clamp(0.0, 1.0);
+                    for xx in ((cx - hw).floor() as i32 - 1).max(0)..((cx + hw).ceil() as i32 + 1).min(w) {
+                        let d = lenta(xx as f64 + 0.5, yy as f64 + 0.5, cx, cy, hw, hh, rr);
+                        let t = (0.5 - d).clamp(0.0, 1.0) * if g > 0.0 { (d + g + 0.5).clamp(0.0, 1.0) } else { 1.0 } * a;
+                        let p = &mut v[(yy * w + xx) as usize];
+                        if t > 0.0 {
+                            *p = [16, 8, 0].iter().fold(0, |u, k| {
+                                let b = ((*p >> k) & 255) as f64;
+                                u << 8 | (b + (((c >> k) & 255) as f64 - b) * t).round() as u32
+                            });
+                        }
+                    }
+                }
+                assert!(l.px() == &v[..], "forma {n} a escala {escala}: {x} {y} {an} {al} r={r} g={grosor}");
+            }
+            // La pastilla, a plena fuerza (con atajo) y a una fuerza que redondea igual (sin el).
+            let v: Vec<u32> = (0..(w * h) as u32).map(|i| i.wrapping_mul(2_654_435_761) & 0xFF_FFFF).collect();
+            for abajo in [false, true] {
+                l.pastilla(&v, (130.0, 90.0), 28.0, abajo, 0x18_1411, 1.0);
+                let rapida = l.px().to_vec();
+                l.pastilla(&v, (130.0, 90.0), 28.0, abajo, 0x18_1411, 1.0 - 1e-9);
+                assert!(rapida == l.px(), "pastilla a escala {escala}");
+            }
+            let antes = l.px().to_vec();
+            l.finalizar(16.0);
+            let m = (16.0 * s).ceil() as usize + 2;
+            for (i, (p, q)) in l.px().iter().zip(&antes).enumerate() {
+                let (x, y) = (i % w as usize, i / w as usize);
+                if x >= m && y >= m && x < w as usize - m && y < h as usize - m {
+                    assert_eq!(*p, 0xFF00_0000 | q);
+                }
+            }
+        }
+    }
 
     #[test]
     fn los_iconos_cargan_dentro_de_su_caja() {

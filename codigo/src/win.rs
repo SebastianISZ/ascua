@@ -775,6 +775,8 @@ api! { "gdi32.dll";
     fn SetBkMode(dc: HDC, modo: i32) -> i32;
     fn SetTextAlign(dc: HDC, a: u32) -> u32;
     fn TextOutW(dc: HDC, x: i32, y: i32, t: *const u16, n: i32) -> BOOL;
+    fn IntersectClipRect(dc: HDC, x0: i32, y0: i32, x1: i32, y1: i32) -> i32;
+    fn SelectClipRgn(dc: HDC, region: *mut c_void) -> i32;
     fn GetTextExtentPoint32W(dc: HDC, t: *const u16, n: i32, tam: *mut SIZE) -> BOOL;
     fn CreateRectRgn(izq: i32, arr: i32, der: i32, aba: i32) -> HGDIOBJ;
     fn CreateRoundRectRgn(izq: i32, arr: i32, der: i32, aba: i32, w: i32, h: i32) -> HGDIOBJ;

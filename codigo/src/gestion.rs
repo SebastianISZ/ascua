@@ -987,6 +987,23 @@ fn pagina_general(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Context
 }
 
 /// Cifras vivas de la ventana de gestion: tarjeta En vivo y, en Rendimiento, el consumo con su grafico.
+/// Lo que hay que volver a dibujar cuando el raton pasa de un control a otro: los dos, con sitio para su sombra.
+fn trozos(zonas: &[Zona], antes: Option<Accion>, ahora: Option<Accion>) -> Vec<(f64, f64, f64, f64)> {
+    zonas.iter().filter(|z| Some(z.a) == antes || Some(z.a) == ahora).map(|z| (z.x - 8.0, z.y - 8.0, z.w + 16.0, z.h + 16.0)).collect()
+}
+
+fn se_tocan(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Redibuja solo un trozo de la gestion. Queda igual que si se hubiera dibujado entera.
+fn retocar(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, hover: Option<Accion>, trozo: (f64, f64, f64, f64)) {
+    l.recortar(Some(trozo));
+    dibujar_gestion(l, cfg, ctx, hover);
+    l.finalizar(RADIO);
+    l.recortar(None);
+}
+
 fn vivo_gestion(l: &mut Lienzo, con: &Consumo, pagina: u8) {
     l.texto(28.0, 534.0, &con.ram, F_SEMI16, TEXTO(), false);
     l.texto(124.0, 534.0, &con.cpu, F_SEMI16, TEXTO(), false);
@@ -1054,6 +1071,12 @@ impl Ventana {
         };
     }
 
+    /// true si lo unico que cambio desde el ultimo dibujo es el control que tiene el raton encima.
+    fn solo_raton(&self, clave: &(Config, Contexto, Option<Accion>, bool, String)) -> bool {
+        self.tinte == FONDO() | 0xFF00_0000
+            && self.clave.as_ref().map_or(false, |c| c.2 != clave.2 && !c.3 && !clave.3 && (&c.0, &c.1, &c.4) == (&clave.0, &clave.1, &clave.4))
+    }
+
     pub unsafe fn dibujar(&mut self, cfg: &Config, ctx: &Contexto, estado: &str, con: &Consumo, x: i32, y: i32) {
         let regs: &[(f64, f64, f64, f64)] = match (self.gestion, ctx.pagina) {
             (true, P_RENDIMIENTO) => &REG_GES,
@@ -1062,6 +1085,22 @@ impl Ventana {
         };
         let clave = (*cfg, *ctx, self.hover, self.teclado, estado.to_string());
         self.l.foco = self.teclado;
+        if self.gestion && self.solo_raton(&clave) {
+            let trozos = trozos(&self.zonas, self.clave.as_ref().and_then(|c| c.2), self.hover);
+            // Si pisa una zona viva se dibuja todo: su fondo guardado tendria que rehacerse.
+            if !trozos.iter().any(|t| regs.iter().any(|r| se_tocan(*t, *r))) {
+                let (tam, origen, pos) = (SIZE { cx: self.l.ancho, cy: self.l.alto }, POINT { x: 0, y: 0 }, POINT { x, y });
+                let mezcla = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA };
+                for t in trozos {
+                    retocar(&mut self.l, cfg, ctx, self.hover, t);
+                    let sucio = self.l.rect_win(t.0, t.1, t.2, t.3);
+                    let info = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, hdcDst: std::ptr::null_mut(), pptDst: &pos, psize: &tam, hdcSrc: self.l.dc(), pptSrc: &origen, crKey: 0, pblend: &mezcla, dwFlags: ULW_ALPHA, prcDirty: &sucio };
+                    UpdateLayeredWindowIndirect(self.hwnd, &info);
+                }
+                self.clave = Some(clave);
+                return;
+            }
+        }
         let completo = self.clave.as_ref() != Some(&clave);
         if completo {
             self.componer();
@@ -1113,6 +1152,54 @@ mod pruebas {
     const CFG: Config = INICIAL;
 
     const DESPLEGABLE: u8 = PAGINAS.len() as u8;
+
+    #[test]
+    #[ignore]
+    fn cronometro() {
+        let mut l = Lienzo::nuevo(GES_ANCHO, GES_ALTO, 1.0).expect("lienzo");
+        let ctx = Contexto { movible: Some(true), ..Default::default() };
+        let mut t = [std::time::Duration::ZERO; 3];
+        for _ in 0..50 {
+            let a = std::time::Instant::now();
+            dibujar_gestion(&mut l, &CFG, &ctx, None);
+            let b = std::time::Instant::now();
+            l.finalizar(RADIO);
+            let c = std::time::Instant::now();
+            std::hint::black_box(l.copiar(0.0, 0.0, GES_ANCHO as f64, GES_ALTO as f64));
+            t = [t[0] + (b - a), t[1] + (c - b), t[2] + c.elapsed()];
+        }
+        let a = std::time::Instant::now();
+        (0..50).for_each(|_| retocar(&mut l, &CFG, &ctx, None, (280.0, 200.0, 224.0, 72.0)));
+        println!("lienzo retocar un trozo {:?}", a.elapsed() / 50);
+        println!("lienzo {}x{}; dibujar {:?}, finalizar {:?}, copiar todo {:?} (media de 50)", GES_ANCHO, GES_ALTO, t[0] / 50, t[1] / 50, t[2] / 50);
+    }
+
+    /// Al pasar el raton se redibuja solo un trozo: tiene que quedar igual que dibujandolo todo, en cada pagina y control.
+    #[test]
+    fn retocar_un_trozo_da_lo_mismo_que_dibujar_todo() {
+        let _turno = crate::tema::TURNO.lock().unwrap_or_else(|e| e.into_inner());
+        let todo = |l: &mut Lienzo| l.copiar(0.0, 0.0, GES_ANCHO as f64, GES_ALTO as f64);
+        for (escala, paginas) in [(1.0, 0..PAGINAS.len() as u8), (1.25, 0..1)] {
+            for pagina in paginas {
+                let ctx = Contexto { pagina, movible: Some(true), ..Default::default() };
+                let (mut l, mut entero) = (Lienzo::nuevo(GES_ANCHO, GES_ALTO, escala).expect("lienzo"), Lienzo::nuevo(GES_ANCHO, GES_ALTO, escala).expect("lienzo"));
+                let vidrio: Vec<u32> = (0..(l.ancho * l.alto) as u32).map(|i| i.wrapping_mul(2_654_435_761) & 0x3F_3F3F).collect();
+                (l.vidrio, entero.vidrio) = (vidrio.clone(), vidrio);
+                let zonas = dibujar_gestion(&mut l, &CFG, &ctx, None);
+                l.finalizar(RADIO);
+                let mut antes = None;
+                for (n, ahora) in zonas.iter().map(|z| Some(z.a)).chain([None]).enumerate() {
+                    for t in trozos(&zonas, antes, ahora) {
+                        retocar(&mut l, &CFG, &ctx, ahora, t);
+                    }
+                    dibujar_gestion(&mut entero, &CFG, &ctx, ahora);
+                    entero.finalizar(RADIO);
+                    assert!(todo(&mut l) == todo(&mut entero), "pagina {pagina} a {escala}: control {n}");
+                    antes = ahora;
+                }
+            }
+        }
+    }
 
     fn zonas_gestion(pagina: u8) -> Vec<Zona> {
         if pagina == DESPLEGABLE {

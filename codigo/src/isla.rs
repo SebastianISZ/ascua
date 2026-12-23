@@ -199,6 +199,8 @@ pub struct Isla {
     desde: u64,
     animando: bool,
     clave: String,
+    /// El boton que tenia el raton encima la ultima vez que se dibujo.
+    res_visto: Option<Boton>,
     sitio: Sitio,
     a_la_vista: bool,
     pub abierta: bool,
@@ -436,7 +438,7 @@ impl Isla {
 
     fn de(hwnd: HWND, esc: f64, agenda: Agenda) -> Isla {
         let cero = (ALTO, ALTO);
-        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
+        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
     }
 
     // ---- lo que le cuenta Ascua ----
@@ -804,7 +806,12 @@ impl Isla {
         }
         let a = self.destino();
         let clave = if self.abierta { self.clave_abierta() } else { format!("{:?}{:?}{a:?}{}{}", self.pasajero.as_ref().map(|p| (&p.texto, p.icono, p.volumen)), self.resumen(), FONDO(), ACENTO()) };
+        let antes = std::mem::replace(&mut self.res_visto, self.res);
         if clave == self.clave {
+            if self.abierta && antes != self.res {
+                self.retocar(antes);
+                self.presentar();
+            }
             return;
         }
         self.clave = clave;
@@ -822,7 +829,7 @@ impl Isla {
     }
 
     fn clave_abierta(&self) -> String {
-        let comun = format!("{}{}{:?}{:?}{}{}", self.pagina, self.pin, self.res, self.foco, FONDO(), ACENTO());
+        let comun = format!("{}{}{:?}{}{}", self.pagina, self.pin, self.foco, FONDO(), ACENTO());
         let suyo = match self.pagina {
             P_CONTROLES => format!("{:?}{:?}{:?}{}{:?}", self.rueda.map(|r| r.0), self.sonido.as_ref().map(|s| (s.vol, s.mudo, s.hay())), self.uso, self.nivel, self.pista().map(|p| (p.titulo.clone(), p.artista.clone(), p.suena, p.va(unsafe { GetTickCount64() }) / 1000, p.caratula.is_some()))),
             P_MICRO => format!("{:?}{}", self.micro.as_ref().map(|m| (m.mudo, m.dispositivo.clone(), m.canales.iter().map(|c| (c.nombre.clone(), c.mudo)).collect::<Vec<_>>())), self.nivel),
@@ -836,6 +843,26 @@ impl Isla {
             _ => format!("{:?}", self.equipo.map(|q| [q.cpu, q.grados, q.memoria, q.gpu, q.disco, q.red / 104_857.6].map(|v| v.round()))),
         };
         comun + &suyo
+    }
+
+    /// Solo cambio el boton que tiene el raton encima: se redibujan el de antes y el de ahora. Queda igual que con `pintar`.
+    unsafe fn retocar(&mut self, antes: Option<Boton>) {
+        let Some(mut l) = self.l.take() else { return };
+        let trozos: Vec<_> = self.zonas.iter().filter(|z| Some(z.b) == antes || Some(z.b) == self.res).map(|z| match z.b {
+            Boton::Pagina(_) | Boton::Fijar => (0.0, z.y - 48.0, ABIERTA.0, z.h + 56.0), // encima sale su nombre
+            _ => (z.x - 8.0, z.y - 8.0, z.w + 16.0, z.h + 16.0),
+        }).collect();
+        for t in trozos {
+            l.pegar(&self.contenido, 0.0, 0.0, ABIERTA.0, ABIERTA.1);
+            l.recortar(Some(t));
+            l.fondo(FONDO());
+            let mut p = Pluma { l: &mut l, z: Vec::new(), res: self.res, foco: self.foco };
+            self.pagina_actual(&mut p);
+            self.zonas = p.z;
+            l.recortar(None);
+            self.contenido = l.copiar(0.0, 0.0, ABIERTA.0, ABIERTA.1);
+        }
+        self.l = Some(l);
     }
 
     /// Dibuja entero lo que toca, sin recortar.
@@ -2412,6 +2439,48 @@ mod pruebas {
             assert_eq!((a(224, 16), a(163, 16), a(284, 16), a(164, 0)), (0xFF33_6699, 0, 0, 0));
             assert_eq!(px.iter().filter(|p| **p != 0).count(), (0..32 * 448).filter(|i| a(i % 448, i / 448) != 0).count());
             assert!((0..32).all(|y| (0..224).all(|x| a(x, y) >> 24 == a(447 - x, y) >> 24)), "no es simetrica");
+        }
+    }
+
+    /// Pasar el raton de un boton a otro redibuja solo esos dos: tiene que quedar igual que dibujandolo todo.
+    #[test]
+    fn retocar_un_boton_da_lo_mismo_que_dibujar_todo() {
+        let _turno = crate::tema::TURNO.lock().unwrap_or_else(|e| e.into_inner());
+        for (nombre, mut i) in vistas() {
+            unsafe {
+                i.dibujar();
+                if !i.abierta {
+                    continue;
+                }
+                i.pintar();
+                let botones: Vec<Boton> = i.zonas.iter().map(|z| z.b).collect();
+                for b in botones.into_iter().map(Some).chain([None]) {
+                    let antes = std::mem::replace(&mut i.res, b);
+                    i.retocar(antes);
+                    let trozo = std::mem::take(&mut i.contenido);
+                    i.pintar();
+                    let mal: Vec<_> = (0..trozo.len()).filter(|k| trozo[*k] != i.contenido[*k]).map(|k| (k % ABIERTA.0 as usize, k / ABIERTA.0 as usize)).collect();
+                    assert!(mal.is_empty(), "{nombre}, {b:?}: {} pixeles, {:?} a {:?}", mal.len(), mal.first(), mal.last());
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "mide tiempos"]
+    fn cronometro_isla() {
+        for (nombre, mut i) in vistas().into_iter().filter(|v| v.0.starts_with("pagina")) {
+            unsafe {
+                i.dibujar();
+                let a = std::time::Instant::now();
+                (0..40).for_each(|_| i.pintar());
+                let b = std::time::Instant::now();
+                (0..40).for_each(|_| i.presentar());
+                let c = std::time::Instant::now();
+                i.res = i.zonas.last().map(|z| z.b);
+                (0..40).for_each(|_| i.retocar(None));
+                println!("isla {nombre}: pintar {:?}, presentar {:?}, retocar {:?}", (b - a) / 40, (c - b) / 40, c.elapsed() / 40);
+            }
         }
     }
 
