@@ -399,11 +399,11 @@ impl Lienzo {
     /// Imagen cuadrada de `lado` pixeles, ARGB premultiplicado, con su esquina en (x, y).
     pub fn imagen(&mut self, v: &[u32], lado: usize, x: f64, y: f64) {
         let (x0, y0) = ((x * self.s).round().max(0.0) as usize, (y * self.s).round().max(0.0) as usize);
-        let (an, al) = (self.ancho as usize, self.alto as usize);
+        let (an, c0) = (self.ancho as usize, self.corte);
         let px = self.px();
         for (i, c) in v.iter().enumerate() {
             let (xx, yy) = (x0 + i % lado, y0 + i / lado);
-            if xx < an && yy < al {
+            if (c0.0 as usize..c0.2 as usize).contains(&xx) && (c0.1 as usize..c0.3 as usize).contains(&yy) {
                 let p = &mut px[yy * an + xx];
                 let queda = 255 - (c >> 24);
                 *p = [16, 8, 0].iter().fold(0, |s, d| s | (((c >> d) & 255) + (((*p >> d) & 255) * queda + 127) / 255).min(255) << d);
@@ -542,10 +542,13 @@ impl Lienzo {
         if v.len() != pw * ph {
             return;
         }
-        let a = self.ancho as usize;
+        let (a, c) = (self.ancho as usize, self.corte);
+        let (x0, x1) = (px0.max(c.0 as usize), (px0 + pw).min(c.2 as usize));
         let p = self.px();
         for (i, yy) in (py0..py0 + ph).enumerate() {
-            p[yy * a + px0..yy * a + px0 + pw].copy_from_slice(&v[i * pw..(i + 1) * pw]);
+            if x0 < x1 && (c.1 as usize..c.3 as usize).contains(&yy) {
+                p[yy * a + x0..yy * a + x1].copy_from_slice(&v[i * pw + x0 - px0..i * pw + x1 - px0]);
+            }
         }
     }
 

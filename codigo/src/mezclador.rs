@@ -123,6 +123,8 @@ pub struct Mezclador {
     arrastre: Option<usize>,
     raton: f64,
     clave: String,
+    /// El control resaltado que ya esta dibujado.
+    res_visto: Option<Control>,
     picos: Vec<f32>,
     /// Lo que hay debajo de cada franja de actividad.
     bajo: Vec<Vec<u32>>,
@@ -140,6 +142,13 @@ pub struct Mezclador {
 impl Mezclador {
     /// `area`: donde cabe; se abre centrado en `x`, pegado al borde de la barra de tareas.
     pub unsafe fn nuevo(clase: &[u16], hinst: HANDLE, esc: f64, area: &RECT, x: i32, abajo: bool, vista: u32) -> Option<Mezclador> {
+        let m = Self::oculto(clase, hinst, esc, area, x, abajo, vista)?;
+        m.mostrarse();
+        Some(m)
+    }
+
+    /// Ya dibujado, sin salir todavia en pantalla.
+    unsafe fn oculto(clase: &[u16], hinst: HANDLE, esc: f64, area: &RECT, x: i32, abajo: bool, vista: u32) -> Option<Mezclador> {
         let audio = Audio::abrir(vista)?;
         let margen = (8.0 * esc).round() as i32;
         let tope = ((((area.bottom - area.top - 2 * margen) as f64 / esc - CABEZA - PIE) / FILA) as usize).max(1);
@@ -154,15 +163,19 @@ impl Mezclador {
         // Se toma antes de mostrarse y con el alto maximo, por si aparecen mas aplicaciones con la ventana abierta.
         let foto_alto = (alto(tope) * esc).round() as i32;
         let cristal = Cristal::de_pantalla(lugar.0, if abajo { lugar.1 - foto_alto } else { lugar.1 }, l.ancho, foto_alto);
-        let mut m = Mezclador { hwnd, cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), picos: Vec::new(), bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto, esc, lugar, tope };
+        let mut m = Mezclador { hwnd, cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), res_visto: None, picos: Vec::new(), bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto, esc, lugar, tope };
         m.dibujar();
+        Some(m)
+    }
+
+    unsafe fn mostrarse(&self) {
+        let hwnd = self.hwnd;
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
         SetTimer(hwnd, RELOJ, RELECTURA_MS, null_mut());
         if animaciones() {
             SetTimer(hwnd, RELOJ_PULSO, PULSO_MS, null_mut());
         }
-        Some(m)
     }
 
     /// Lo que muestra ahora.
@@ -206,10 +219,16 @@ impl Mezclador {
         let datos: Vec<(String, String, f32, bool)> = self.audio.canales.iter().take(n).map(|k| (k.nombre.clone(), k.ruta.clone(), k.vol, k.mudo)).collect();
         let (hay, micro) = (self.audio.hay(), self.vista() == MICRO);
         let uso = crate::microfono::Uso { hay, mudo: self.audio.mudo, apps: datos.iter().map(|d| d.0.clone()).collect() };
-        let clave = format!("{micro}{:?}{:?}{:?}{:?}{}{}", self.resaltado, self.foco, datos, self.audio.estado(0), self.audio.dispositivo, FONDO());
-        if clave == self.clave {
+        let clave = format!("{micro}{:?}{:?}{:?}{}{}", self.foco, datos, self.audio.estado(0), self.audio.dispositivo, FONDO());
+        // Si solo cambio el boton que tiene el raton encima, basta con el de antes y el de ahora.
+        let trozos: Vec<_> = if clave != self.clave {
+            vec![None]
+        } else if self.resaltado != self.res_visto {
+            [self.res_visto, self.resaltado].into_iter().flatten().map(|c| Some(trozo(c))).collect()
+        } else {
             return;
-        }
+        };
+        self.res_visto = self.resaltado;
         self.clave = clave;
         let lado = (28.0 * self.esc).round() as i32;
         for d in &datos {
@@ -224,102 +243,110 @@ impl Mezclador {
                 None => return,
             }
         }
-        let (res, foco) = (self.resaltado, self.foco);
-        let l = &mut self.l;
-        let sirve = (FONDO(), l.alto);
-        if self.base.1 == sirve {
-            l.pegar(&self.base.0, 0.0, 0.0, ANCHO, al);
-        } else {
-            match self.cristal.as_ref() {
-                Some(c) => l.esmerilar(c, if self.lugar.2 { (self.foto_alto - l.alto).max(0) as usize } else { 0 }, FONDO(), CRISTAL),
-                None => l.limpiar(FONDO()),
-            }
-            l.brillo(340.0, 0.0, 240.0, ACENTO_2(), 0.10);
-            self.base = (l.copiar(0.0, 0.0, ANCHO, al), sirve);
+        // Las franjas de actividad se quitan antes de retocar: van encima y se vuelven a poner al final.
+        for (i, v) in self.bajo.iter().enumerate().filter(|_| trozos[0].is_some()) {
+            self.l.pegar(v, 20.0, pie(i), 264.0, 3.0);
         }
-        l.velo(16.0, 12.0, 202.0, 34.0, 12.0, CARBON(), (0.10, 0.06));
-        l.filo(16.0, 12.0, 202.0, 34.0, 12.0);
-        for (v, icono, nombre) in [(SALIDA, I_VOLUMEN, "Sonido"), (MICRO, I_MICRO, "Micrófono")] {
-            let ((x, ancho), sel) = (VISTAS[v as usize], micro == (v == MICRO));
-            if sel {
-                l.realce(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0);
-            } else if res == Some(Control::Vista(v)) {
-                l.rrect(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0, CARBON(), 0.08);
-            }
-            let x0 = x + (ancho - l.medir(nombre, F_SEMI13) - 22.0) / 2.0;
-            l.icono(icono, x0 - 2.0, 19.0, if sel { CARBON_FIJO } else { SEC() });
-            l.texto(x0 + 22.0, 20.0, nombre, F_SEMI13, if sel { CARBON_FIJO } else { SEC() }, false);
-            if foco == Some(Control::Vista(v)) {
-                l.contorno(x, 12.0, ancho, 34.0, 12.0, CARBON(), 2.0);
-            }
-        }
-        l.rrect(228.0, 12.0, 116.0, 34.0, 12.0, CARBON(), if res == Some(Control::Dispositivos) { 0.16 } else { 0.08 });
-        l.filo(228.0, 12.0, 116.0, 34.0, 12.0);
-        l.icono(I_DISPOSITIVOS, 236.0, 19.0, SEC());
-        l.texto(261.0, 21.0, "Dispositivos", F_REG12, TEXTO(), false);
-        if foco == Some(Control::Dispositivos) {
-            l.contorno(227.0, 11.0, 118.0, 36.0, 13.0, CARBON(), 2.0);
-        }
-        let (vol, mudo) = self.audio.estado(0).unwrap_or((0.0, false));
-        let (titulo, debajo) = match (micro, hay) {
-            (true, _) => ("Micrófono", uso.texto()),
-            (_, true) => ("Volumen general", self.audio.dispositivo.clone()),
-            _ => ("Volumen general", "Sin salida de sonido".to_string()),
-        };
-        l.texto(20.0, 59.0, titulo, F_SEMI14, TEXTO(), false);
-        l.texto_corto(20.0, 80.0, &debajo, F_REG12, if micro && mudo { MUDO() } else { SEC() }, 320.0);
-        let cifra = |v: f32, mudo: bool| if mudo { "Silencio".to_string() } else { crate::idioma::cifra(format!("{:.0} %", v * 100.0)) };
-        // Verde: alguien escucha el microfono. Rojo: en silencio.
-        let silencio = |l: &mut Lienzo, i: usize, mudo: bool, en_uso: bool| {
-            let (_, y, _, h, r) = barra(i);
-            let (x, w) = SILENCIO;
-            let c = if mudo { MUDO() } else if en_uso { USO() } else { SEC() };
-            l.rrect(x, y, w, h, r, if mudo || en_uso { c } else { CARBON() }, if mudo || en_uso { 0.20 } else { 0.08 });
-            l.filo(x, y, w, h, r);
-            if res == Some(Control::Mudo(i)) {
-                l.rrect(x, y, w, h, r, CARBON(), 0.10);
-            }
-            l.icono(icono_de(micro, mudo), x + w / 2.0 - 10.0, y + h / 2.0 - 10.0, c);
-            if foco == Some(Control::Mudo(i)) || foco == Some(Control::Nivel(i)) {
-                let (x, w) = if foco == Some(Control::Mudo(i)) { (x, w) } else { (barra(i).0, barra(i).2) };
-                l.contorno(x - 2.0, y - 2.0, w + 4.0, h + 4.0, r + 2.0, TEXTO(), 2.0);
-            }
-        };
-        let b0 = barra(0);
-        crate::piezas::barra_gruesa(l, b0, vol as f64, mudo, res == Some(Control::Nivel(0)), |l, c, _| {
-            l.icono(icono_de(micro, mudo), b0.0 + 16.0, b0.1 + 16.0, if mudo { MUDO() } else { c });
-            l.texto(b0.0 + b0.2 - 16.0, b0.1 + 15.0, &cifra(vol, mudo), F_SEMI16, if mudo { MUDO() } else { c }, true);
-        });
-        silencio(l, 0, mudo, micro && n > 0);
-        l.texto(20.0, 173.0, if micro { "LO ESTÁN USANDO" } else { "APLICACIONES" }, F_REG11, SEC(), false);
-        if n == 0 {
-            l.rrect(16.0, CABEZA, 328.0, 44.0, 14.0, CARBON(), 0.05);
-            l.texto_centrado(180.0, CABEZA + 14.0, if micro { "Ninguna aplicación está usando el micrófono" } else { "Ninguna aplicación está usando el sonido" }, F_REG12, SEC());
-        }
-        for (k, (nombre, ruta, vol, mudo)) in datos.iter().enumerate() {
-            let i = k + 1;
-            let (x, y, w, h, r) = barra(i);
-            l.rrect(x, y, w, h, r, TARJ(), 0.62);
-            let corte = x + w * *vol as f64;
-            let vacia = l.copiar(corte, y, x + w - corte, h);
-            l.velo(x, y, w, h, r, if *mudo { CARBON() } else { ACENTO() }, if *mudo { (0.10, 0.06) } else { (0.42, 0.24) });
-            l.pegar(&vacia, corte, y, x + w - corte, h);
-            l.filo(x, y, w, h, r);
-            if res == Some(Control::Nivel(i)) {
-                l.rrect(x, y, w, h, r, CARBON(), 0.05);
-                l.rrect((corte - 7.0).max(x + 3.0), y + 13.0, 3.0, 18.0, 1.5, if *mudo { TENUE() } else { ACENTO_TXT() }, 1.0);
-            }
-            if let Some(Some(v)) = self.iconos.get(ruta) {
-                l.imagen(v, lado as usize, x + 8.0, y + 8.0);
+        for t in trozos {
+            let (res, foco) = (self.resaltado, self.foco);
+            let l = &mut self.l;
+            l.recortar(t);
+            let sirve = (FONDO(), l.alto);
+            if self.base.1 == sirve {
+                l.pegar(&self.base.0, 0.0, 0.0, ANCHO, al);
             } else {
-                l.rrect(x + 8.0, y + 8.0, 28.0, 28.0, 8.0, CARBON(), 0.10);
-                l.icono(icono_de(micro, false), x + 12.0, y + 12.0, SEC());
+                match self.cristal.as_ref() {
+                    Some(c) => l.esmerilar(c, if self.lugar.2 { (self.foto_alto - l.alto).max(0) as usize } else { 0 }, FONDO(), CRISTAL),
+                    None => l.limpiar(FONDO()),
+                }
+                l.brillo(340.0, 0.0, 240.0, ACENTO_2(), 0.10);
+                self.base = (l.copiar(0.0, 0.0, ANCHO, al), sirve);
             }
-            l.texto_corto(x + 46.0, y + 12.0, nombre, F_SEMI13, TEXTO(), 150.0);
-            l.texto(x + w - 14.0, y + 13.0, &cifra(*vol, *mudo), F_REG12, if *mudo { MUDO() } else { SEC() }, true);
-            silencio(l, i, *mudo, micro);
+            l.velo(16.0, 12.0, 202.0, 34.0, 12.0, CARBON(), (0.10, 0.06));
+            l.filo(16.0, 12.0, 202.0, 34.0, 12.0);
+            for (v, icono, nombre) in [(SALIDA, I_VOLUMEN, "Sonido"), (MICRO, I_MICRO, "Micrófono")] {
+                let ((x, ancho), sel) = (VISTAS[v as usize], micro == (v == MICRO));
+                if sel {
+                    l.realce(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0);
+                } else if res == Some(Control::Vista(v)) {
+                    l.rrect(x + 3.0, 15.0, ancho - 6.0, 28.0, 9.0, CARBON(), 0.08);
+                }
+                let x0 = x + (ancho - l.medir(nombre, F_SEMI13) - 22.0) / 2.0;
+                l.icono(icono, x0 - 2.0, 19.0, if sel { CARBON_FIJO } else { SEC() });
+                l.texto(x0 + 22.0, 20.0, nombre, F_SEMI13, if sel { CARBON_FIJO } else { SEC() }, false);
+                if foco == Some(Control::Vista(v)) {
+                    l.contorno(x, 12.0, ancho, 34.0, 12.0, CARBON(), 2.0);
+                }
+            }
+            l.rrect(228.0, 12.0, 116.0, 34.0, 12.0, CARBON(), if res == Some(Control::Dispositivos) { 0.16 } else { 0.08 });
+            l.filo(228.0, 12.0, 116.0, 34.0, 12.0);
+            l.icono(I_DISPOSITIVOS, 236.0, 19.0, SEC());
+            l.texto(261.0, 21.0, "Dispositivos", F_REG12, TEXTO(), false);
+            if foco == Some(Control::Dispositivos) {
+                l.contorno(227.0, 11.0, 118.0, 36.0, 13.0, CARBON(), 2.0);
+            }
+            let (vol, mudo) = self.audio.estado(0).unwrap_or((0.0, false));
+            let (titulo, debajo) = match (micro, hay) {
+                (true, _) => ("Micrófono", uso.texto()),
+                (_, true) => ("Volumen general", self.audio.dispositivo.clone()),
+                _ => ("Volumen general", "Sin salida de sonido".to_string()),
+            };
+            l.texto(20.0, 59.0, titulo, F_SEMI14, TEXTO(), false);
+            l.texto_corto(20.0, 80.0, &debajo, F_REG12, if micro && mudo { MUDO() } else { SEC() }, 320.0);
+            let cifra = |v: f32, mudo: bool| if mudo { "Silencio".to_string() } else { crate::idioma::cifra(format!("{:.0} %", v * 100.0)) };
+            // Verde: alguien escucha el microfono. Rojo: en silencio.
+            let silencio = |l: &mut Lienzo, i: usize, mudo: bool, en_uso: bool| {
+                let (_, y, _, h, r) = barra(i);
+                let (x, w) = SILENCIO;
+                let c = if mudo { MUDO() } else if en_uso { USO() } else { SEC() };
+                l.rrect(x, y, w, h, r, if mudo || en_uso { c } else { CARBON() }, if mudo || en_uso { 0.20 } else { 0.08 });
+                l.filo(x, y, w, h, r);
+                if res == Some(Control::Mudo(i)) {
+                    l.rrect(x, y, w, h, r, CARBON(), 0.10);
+                }
+                l.icono(icono_de(micro, mudo), x + w / 2.0 - 10.0, y + h / 2.0 - 10.0, c);
+                if foco == Some(Control::Mudo(i)) || foco == Some(Control::Nivel(i)) {
+                    let (x, w) = if foco == Some(Control::Mudo(i)) { (x, w) } else { (barra(i).0, barra(i).2) };
+                    l.contorno(x - 2.0, y - 2.0, w + 4.0, h + 4.0, r + 2.0, TEXTO(), 2.0);
+                }
+            };
+            let b0 = barra(0);
+            crate::piezas::barra_gruesa(l, b0, vol as f64, mudo, res == Some(Control::Nivel(0)), |l, c, _| {
+                l.icono(icono_de(micro, mudo), b0.0 + 16.0, b0.1 + 16.0, if mudo { MUDO() } else { c });
+                l.texto(b0.0 + b0.2 - 16.0, b0.1 + 15.0, &cifra(vol, mudo), F_SEMI16, if mudo { MUDO() } else { c }, true);
+            });
+            silencio(l, 0, mudo, micro && n > 0);
+            l.texto(20.0, 173.0, if micro { "LO ESTÁN USANDO" } else { "APLICACIONES" }, F_REG11, SEC(), false);
+            if n == 0 {
+                l.rrect(16.0, CABEZA, 328.0, 44.0, 14.0, CARBON(), 0.05);
+                l.texto_centrado(180.0, CABEZA + 14.0, if micro { "Ninguna aplicación está usando el micrófono" } else { "Ninguna aplicación está usando el sonido" }, F_REG12, SEC());
+            }
+            for (k, (nombre, ruta, vol, mudo)) in datos.iter().enumerate() {
+                let i = k + 1;
+                let (x, y, w, h, r) = barra(i);
+                l.rrect(x, y, w, h, r, TARJ(), 0.62);
+                let corte = x + w * *vol as f64;
+                let vacia = l.copiar(corte, y, x + w - corte, h);
+                l.velo(x, y, w, h, r, if *mudo { CARBON() } else { ACENTO() }, if *mudo { (0.10, 0.06) } else { (0.42, 0.24) });
+                l.pegar(&vacia, corte, y, x + w - corte, h);
+                l.filo(x, y, w, h, r);
+                if res == Some(Control::Nivel(i)) {
+                    l.rrect(x, y, w, h, r, CARBON(), 0.05);
+                    l.rrect((corte - 7.0).max(x + 3.0), y + 13.0, 3.0, 18.0, 1.5, if *mudo { TENUE() } else { ACENTO_TXT() }, 1.0);
+                }
+                if let Some(Some(v)) = self.iconos.get(ruta) {
+                    l.imagen(v, lado as usize, x + 8.0, y + 8.0);
+                } else {
+                    l.rrect(x + 8.0, y + 8.0, 28.0, 28.0, 8.0, CARBON(), 0.10);
+                    l.icono(icono_de(micro, false), x + 12.0, y + 12.0, SEC());
+                }
+                l.texto_corto(x + 46.0, y + 12.0, nombre, F_SEMI13, TEXTO(), 150.0);
+                l.texto(x + w - 14.0, y + 13.0, &cifra(*vol, *mudo), F_REG12, if *mudo { MUDO() } else { SEC() }, true);
+                silencio(l, i, *mudo, micro);
+            }
+            l.finalizar(RADIO);
+            l.recortar(None);
         }
-        l.finalizar(RADIO);
         self.bajo = (0..=n).map(|i| self.l.copiar(20.0, pie(i), 264.0, 3.0)).collect();
         self.pintar_picos();
         self.mostrar();
@@ -522,6 +549,17 @@ fn id_de(c: Control) -> i32 {
     }
 }
 
+/// Lo que hay que redibujar cuando el raton entra o sale de un control, con un poco de aire.
+fn trozo(c: Control) -> (f64, f64, f64, f64) {
+    let (x, y, w, h) = match c {
+        Control::Dispositivos => (228.0, 12.0, 116.0, 34.0),
+        Control::Vista(v) => (VISTAS[v as usize].0, 12.0, VISTAS[v as usize].1, 34.0),
+        Control::Nivel(i) => (barra(i).0, barra(i).1, barra(i).2, barra(i).3),
+        Control::Mudo(i) => (SILENCIO.0, barra(i).1, SILENCIO.1, barra(i).3),
+    };
+    (x - 4.0, y - 4.0, w + 8.0, h + 8.0)
+}
+
 fn icono_de(micro: bool, mudo: bool) -> u8 {
     match (micro, mudo) {
         (true, true) => I_MICRO_MUDO,
@@ -558,6 +596,50 @@ mod pruebas {
         }
         assert_eq!(control_en(200.0, barra(3).1 + 9.0, 2), None, "filas que no existen no responden");
         assert_eq!(control_en(200.0, 180.0, 5), None);
+    }
+
+    #[test]
+    fn retocar_un_boton_da_lo_mismo_que_dibujar_todo() {
+        let _turno = crate::tema::TURNO.lock().unwrap_or_else(|e| e.into_inner());
+        let a = RECT { left: 0, top: 48, right: 1920, bottom: 1080 };
+        for (escala, vista) in [(1.0, SALIDA), (1.25, SALIDA), (1.0, MICRO)] {
+            unsafe {
+                let Some(mut m) = Mezclador::oculto(&w("STATIC"), null_mut(), escala, &a, 1700, false, vista) else { return };
+                let n = m.filas();
+                let controles = (0..=n).flat_map(|i| [Control::Nivel(i), Control::Mudo(i)]).chain([Control::Dispositivos, Control::Vista(SALIDA), Control::Vista(MICRO)]);
+                m.picos = vec![0.6; n + 1];
+                let todo = |m: &mut Mezclador| (m.l.copiar(0.0, 0.0, ANCHO, alto(n)), m.bajo.clone());
+                for c in controles.map(Some).chain([None]) {
+                    m.resaltado = c;
+                    m.dibujar();
+                    let retocado = todo(&mut m);
+                    m.clave.clear();
+                    m.dibujar();
+                    assert!(retocado == todo(&mut m), "{c:?} a escala {escala}, vista {vista}");
+                }
+            }
+        }
+    }
+
+    /// `cargo test --release --bin ascua cronometro_mezclador -- --ignored --nocapture`
+    #[test]
+    #[ignore = "mide tiempos"]
+    fn cronometro_mezclador() {
+        unsafe {
+            let a = RECT { left: 0, top: 48, right: 1920, bottom: 1080 };
+            let mut m = Mezclador::oculto(&w("STATIC"), null_mut(), 1.0, &a, 1700, false, SALIDA).expect("mezclador");
+            for entero in [true, false] {
+                let t = std::time::Instant::now();
+                for i in 0..40 {
+                    m.resaltado = Some(if i % 2 == 0 { Control::Nivel(0) } else { Control::Mudo(0) });
+                    if entero {
+                        m.clave.clear();
+                    }
+                    m.dibujar();
+                }
+                println!("paso {} filas, entero {entero}: {:?}", m.filas(), t.elapsed() / 40);
+            }
+        }
     }
 
     #[test]
@@ -623,7 +705,7 @@ mod pruebas {
             audio.de_muestra(salida, nombres);
             let cristal = Some(Cristal::reducir(&crate::idioma::detras(an, al, 1536, 66), an as usize, al as usize));
             let l = Lienzo::nuevo(an, al, 1.0).unwrap();
-            let mut m = Mezclador { hwnd: null_mut(), cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), picos: vec![0.6, 0.7, 0.5, 0.2, 0.0], bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto: al, esc: 1.0, lugar: (0, 0, false), tope: 8 };
+            let mut m = Mezclador { hwnd: null_mut(), cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), res_visto: None, picos: vec![0.6, 0.7, 0.5, 0.2, 0.0], bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto: al, esc: 1.0, lugar: (0, 0, false), tope: 8 };
             unsafe { m.dibujar() };
             let px = m.l.copiar(0.0, 0.0, an as f64, al as f64);
             assert_eq!(px.len(), (an * al) as usize);

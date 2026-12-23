@@ -50,6 +50,8 @@ const MSG_MUSICA: u32 = WM_APP + 20;
 const MSG_TIEMPO: u32 = WM_APP + 21;
 const CLIMA_MS: u64 = 30 * 60_000;
 const REINTENTO_MS: u64 = 5 * 60_000;
+/// Un tiempo mas viejo que esto ya no se muestra: seria enganar.
+const CLIMA_VIEJO_MS: u64 = 90 * 60_000;
 
 pub const P_CONTROLES: u8 = 0;
 pub const P_MICRO: u8 = 1;
@@ -159,10 +161,13 @@ struct Pasajero {
 
 enum Respuesta {
     Ciudad(Option<Option<Ciudad>>),
-    Tiempo(Option<Tiempo>),
+    /// De que ciudad es: mientras llegaba pudo cambiarse.
+    Tiempo(Ciudad, Option<Tiempo>),
     Traduccion(traductor::Encargo, Result<traductor::Resultado, traductor::Fallo>),
     /// Si se pudo abrir lo que se pulso en el estante.
     Abierto(bool),
+    /// Donde quedo la captura pegada en el estante.
+    Captura(Option<String>),
 }
 
 /// Donde va y si toca verla.
@@ -227,6 +232,11 @@ pub struct Isla {
     tiempo: Option<Tiempo>,
     /// Cuando toca la siguiente consulta del clima.
     clima_ms: u64,
+    /// Cuando llego `tiempo`, y si la ultima consulta fallo.
+    tiempo_ms: u64,
+    sin_red: bool,
+    /// Se esta guardando una captura.
+    guardando: bool,
     buscando: bool,
     fallo: &'static str,
     llega: Arc<Mutex<Vec<Respuesta>>>,
@@ -380,7 +390,7 @@ const RENGLONES: usize = 3;
 const Y_ESCRITO: f64 = 57.0;
 
 /// Avisos que cuentan algo que salio bien: no van en rojo.
-const BIEN: [&str; 3] = ["Copiado", "Captura guardada", "Archivos guardados"];
+const BIEN: [&str; 4] = ["Copiado", "Guardando la captura…", "Captura guardada", "Archivos guardados"];
 
 fn color_de(k: u8) -> Color {
     match k {
@@ -438,7 +448,7 @@ impl Isla {
 
     fn de(hwnd: HWND, esc: f64, agenda: Agenda) -> Isla {
         let cero = (ALTO, ALTO);
-        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
+        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, tiempo_ms: 0, sin_red: false, guardando: false, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
     }
 
     // ---- lo que le cuenta Ascua ----
@@ -455,6 +465,9 @@ impl Isla {
         v.extend(self.acabo_el_reloj(ms));
         if let Some((a, b)) = v.last() {
             self.avisar(I_AVISO, 0, a.clone(), b.clone());
+        }
+        if self.tiempo.is_some() && ms.saturating_sub(self.tiempo_ms) > CLIMA_VIEJO_MS {
+            self.tiempo = None;
         }
         if encendida && self.agenda.ciudad.is_some() && ms >= self.clima_ms {
             self.pedir_tiempo(ms);
@@ -610,7 +623,10 @@ impl Isla {
     unsafe fn pedir_tiempo(&mut self, ms: u64) {
         let Some(c) = self.agenda.ciudad.clone() else { return };
         self.clima_ms = ms + REINTENTO_MS; // si llega, se alarga
-        self.en_otro_hilo(move || Respuesta::Tiempo(clima::leer(&c)));
+        self.en_otro_hilo(move || {
+            let t = clima::leer(&c);
+            Respuesta::Tiempo(c, t)
+        });
     }
 
     fn en_otro_hilo(&self, f: impl FnOnce() -> Respuesta + Send + 'static) {
@@ -626,17 +642,14 @@ impl Isla {
         let v = std::mem::take(&mut *self.llega.lock().unwrap_or_else(|e| e.into_inner()));
         for r in v {
             match r {
-                Respuesta::Tiempo(Some(t)) if self.agenda.ciudad.is_some() => {
-                    self.tiempo = Some(t);
-                    self.clima_ms = GetTickCount64() + CLIMA_MS;
+                Respuesta::Tiempo(de, _) if self.agenda.ciudad.as_ref() != Some(&de) => {}
+                Respuesta::Tiempo(_, Some(t)) => {
+                    let ms = GetTickCount64();
+                    (self.tiempo, self.tiempo_ms, self.clima_ms, self.sin_red) = (Some(t), ms, ms + CLIMA_MS, false);
                 }
-                Respuesta::Tiempo(_) => {
-                    if self.agenda.ciudad.is_some() && self.tiempo.is_none() {
-                        self.fallo = "Sin conexión: se intentará de nuevo";
-                    }
-                }
+                Respuesta::Tiempo(..) => self.sin_red = true,
                 Respuesta::Ciudad(Some(Some(c))) => {
-                    (self.agenda.ciudad, self.tiempo, self.buscando) = (Some(c), None, false);
+                    (self.agenda.ciudad, self.tiempo, self.buscando, self.sin_red) = (Some(c), None, false, false);
                     self.campo.clear();
                     self.cursor = 0;
                     self.agenda.guardar();
@@ -649,6 +662,22 @@ impl Isla {
                 Respuesta::Abierto(bien) => {
                     if !bien && self.pagina == P_ESTANTE {
                         self.fallo = "No se pudo abrir: ¿sigue ahí?";
+                    }
+                }
+                Respuesta::Captura(r) => {
+                    self.guardando = false;
+                    let (fallo, primera) = (self.fallo, self.primera);
+                    match r {
+                        Some(img) => {
+                            self.cambiar_estante(|e| _ = e.agregar(&img));
+                            self.dicho("Captura guardada");
+                        }
+                        None => self.fallo = "No se pudo guardar la captura",
+                    }
+                    if self.pagina == P_ESTANTE {
+                        self.primera = 0;
+                    } else {
+                        (self.fallo, self.primera) = (fallo, primera); // se esta en otra pestana: lo suyo no se toca
                     }
                 }
                 Respuesta::Traduccion(de, r) => {
@@ -834,7 +863,7 @@ impl Isla {
             P_CONTROLES => format!("{:?}{:?}{:?}{}{:?}", self.rueda.map(|r| r.0), self.sonido.as_ref().map(|s| (s.vol, s.mudo, s.hay())), self.uso, self.nivel, self.pista().map(|p| (p.titulo.clone(), p.artista.clone(), p.suena, p.va(unsafe { GetTickCount64() }) / 1000, p.caratula.is_some()))),
             P_MICRO => format!("{:?}{}", self.micro.as_ref().map(|m| (m.mudo, m.dispositivo.clone(), m.canales.iter().map(|c| (c.nombre.clone(), c.mudo)).collect::<Vec<_>>())), self.nivel),
             P_CALENDARIO => format!("{:?}{}{}", self.mes, agenda::ahora() / DIA, self.agenda.lista.len()),
-            P_CLIMA => format!("{:?}{:?}{}{}{}{}", self.tiempo, self.agenda.ciudad, self.campo, self.cursor, self.buscando, self.fallo),
+            P_CLIMA => format!("{}{:?}{:?}{}{}{}{}", self.sin_red, self.tiempo, self.agenda.ciudad, self.campo, self.cursor, self.buscando, self.fallo),
             P_RELOJ => format!("{:?}{}", self.reloj.marcha, agenda::reloj(self.reloj.resta(unsafe { GetTickCount64() }))),
             P_NOTAS => format!("{}{}{}{:?}{}{}{}", self.campo, self.cursor, self.nota, self.agenda.lista, self.primera, self.fallo, agenda::ahora()),
             P_ESTANTE => format!("{:?}{}{}", self.estante.items, self.primera, self.fallo),
@@ -1157,7 +1186,7 @@ impl Isla {
         p.boton((20.0, 164.0, 122.0, 32.0), "Cambiar ciudad", false, Boton::CambiarCiudad);
         p.icono(I_QUITAR, (150.0, 164.0, 32.0, 32.0), SEC(), Boton::QuitarCiudad);
         let Some(q) = self.tiempo else {
-            p.l.texto_corto(20.0, 84.0, if self.fallo.is_empty() { "Consultando el tiempo…" } else { self.fallo }, F_REG14, SEC(), 350.0);
+            p.l.texto_corto(20.0, 84.0, if self.sin_red { "Sin conexión: se intentará de nuevo" } else { "Consultando el tiempo…" }, F_REG14, SEC(), 350.0);
             return;
         };
         let (nombre, icono) = clima::que(q.codigo, q.dia);
@@ -1586,13 +1615,13 @@ impl Isla {
                 if !rutas.is_empty() {
                     self.cambiar_estante(|e| rutas.iter().rev().for_each(|r| _ = e.agregar(r)));
                     self.dicho("Archivos guardados");
-                } else {
-                    match crate::estante::pegar_imagen_desde_portapapeles() {
-                        Some(Some(img)) => {
-                            self.cambiar_estante(|e| _ = e.agregar(&img));
-                            self.dicho("Captura guardada");
+                } else if !self.guardando {
+                    match crate::estante::imagen_copiada() {
+                        // Hacer el PNG tarda (medio segundo en 4K): fuera de aqui, para que la isla no se quede parada.
+                        Some(dib) => {
+                            (self.guardando, self.fallo) = (true, "Guardando la captura…");
+                            self.en_otro_hilo(move || Respuesta::Captura(crate::estante::guardar_captura(&dib)));
                         }
-                        Some(None) => self.fallo = "No se pudo guardar la captura",
                         None => self.fallo = "No hay archivos ni capturas",
                     }
                 }
@@ -2149,6 +2178,49 @@ fn numero(b: Boton) -> i32 {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_clima_viejo_o_de_otra_ciudad_no_se_muestra() {
+        unsafe {
+            let mut i = de_muestra(P_CLIMA);
+            let (aqui, otra) = (Ciudad { lat: 1.0, lon: 2.0, nombre: "Aquí".into() }, Ciudad { lat: 3.0, lon: 4.0, nombre: "Otra".into() });
+            let bueno = i.tiempo.take().expect("muestra");
+            (i.agenda.ciudad, i.clima_ms) = (Some(aqui.clone()), u64::MAX);
+            let llega = |i: &mut Isla, r| {
+                i.llega.lock().unwrap().push(r);
+                i.recibir();
+            };
+            llega(&mut i, Respuesta::Tiempo(otra, Some(bueno)));
+            assert!(i.tiempo.is_none() && !i.sin_red);
+            llega(&mut i, Respuesta::Tiempo(aqui.clone(), Some(bueno)));
+            assert_eq!(i.tiempo, Some(bueno));
+            // Sin red: lo reciente se conserva; lo viejo desaparece.
+            llega(&mut i, Respuesta::Tiempo(aqui, None));
+            i.clima_ms = u64::MAX;
+            i.latido(true);
+            assert!(i.tiempo == Some(bueno) && i.sin_red);
+            i.tiempo_ms = GetTickCount64().wrapping_sub(CLIMA_VIEJO_MS + 1);
+            if i.tiempo_ms < GetTickCount64() {
+                i.latido(true);
+                assert!(i.tiempo.is_none() && i.resumen().1.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn una_captura_que_falla_no_estropea_otra_pestana() {
+        unsafe {
+            let mut i = de_muestra(P_NOTAS);
+            (i.guardando, i.fallo, i.primera) = (true, "", 2);
+            i.llega.lock().unwrap().push(Respuesta::Captura(None));
+            i.recibir();
+            assert_eq!((i.guardando, i.fallo, i.primera), (false, "", 2));
+            (i.pagina, i.guardando) = (P_ESTANTE, true);
+            i.llega.lock().unwrap().push(Respuesta::Captura(None));
+            i.recibir();
+            assert_eq!((i.guardando, i.fallo, i.primera), (false, "No se pudo guardar la captura", 0));
+        }
+    }
 
     fn de_muestra(pagina: u8) -> Isla {
         let hoy = agenda::ahora();

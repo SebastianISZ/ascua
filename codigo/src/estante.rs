@@ -187,9 +187,8 @@ fn carpeta_capturas() -> PathBuf {
     crate::config::carpeta().join("estante-capturas")
 }
 
-/// Si hay una captura copiada, la guarda como PNG en `estante-capturas` y devuelve su ruta.
-/// None: no habia imagen. Some(None): la habia, pero no se pudo guardar.
-pub unsafe fn pegar_imagen_desde_portapapeles() -> Option<Option<String>> {
+/// La imagen copiada, si la hay. Vacia si es demasiado grande.
+pub unsafe fn imagen_copiada() -> Option<Vec<u8>> {
     if OpenClipboard(null_mut()) == 0 {
         return None;
     }
@@ -204,12 +203,16 @@ pub unsafe fn pegar_imagen_desde_portapapeles() -> Option<Option<String>> {
         }
     }
     CloseClipboard();
-    let dib = dib?;
+    dib
+}
+
+/// La guarda como PNG en `estante-capturas` y devuelve su ruta. Tarda: se llama fuera del hilo de las ventanas.
+pub fn guardar_captura(dib: &[u8]) -> Option<String> {
     let dir = carpeta_capturas();
     let _ = std::fs::create_dir_all(&dir);
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let archivo = dir.join(format!("captura-{ms}.png"));
-    Some(guardar_png(&dib, &archivo).then(|| archivo.to_string_lossy().into_owned()))
+    unsafe { guardar_png(dib, &archivo) }.then(|| archivo.to_string_lossy().into_owned())
 }
 
 /// true solo para las capturas que guardo Ascua: nunca un archivo del usuario.

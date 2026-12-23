@@ -103,7 +103,20 @@ pub(crate) fn cadena(j: &str, clave: &str) -> Option<String> {
         match c.next()? {
             '"' => return Some(s),
             '\\' => match c.next()? {
-                'u' => s.push(char::from_u32(u32::from_str_radix(&c.by_ref().take(4).collect::<String>(), 16).ok()?).unwrap_or(' ')),
+                'u' => {
+                    let cuatro = |c: &mut std::str::Chars| u32::from_str_radix(&c.by_ref().take(4).collect::<String>(), 16).ok();
+                    let a = cuatro(&mut c)?;
+                    // Un emoji viene partido en dos codigos seguidos: se juntan.
+                    let mut sigue = c.clone();
+                    let doble = (0xD800..0xDC00).contains(&a) && sigue.next() == Some('\\') && sigue.next() == Some('u');
+                    match doble.then(|| cuatro(&mut sigue)).flatten().filter(|b| (0xDC00..0xE000).contains(b)) {
+                        Some(b) => {
+                            c = sigue;
+                            s.push(char::from_u32(0x1_0000 + ((a - 0xD800) << 10) + (b - 0xDC00)).unwrap_or(' '));
+                        }
+                        None => s.push(char::from_u32(a).unwrap_or(' ')),
+                    }
+                }
                 o => s.push(if o.is_ascii_alphabetic() { ' ' } else { o }),
             },
             o => s.push(o),
@@ -203,6 +216,16 @@ mod pruebas {
         assert_eq!(leer_ciudad(r#"{"generationtime_ms":0.5}"#), None);
         let j = r#"{"latitude":4.6,"current_units":{"temperature_2m":"°C"},"current":{"time":"2026-12-22T08:00","temperature_2m":-1.5,"weather_code":61,"is_day":0,"apparent_temperature":-3.1,"relative_humidity_2m":81,"wind_speed_10m":9.4},"daily_units":{"temperature_2m_max":"°C"},"daily":{"time":["2026-12-22"],"temperature_2m_max":[21.0],"temperature_2m_min":[12.25]}}"#;
         assert_eq!(leer_tiempo(j), Some(Tiempo { grados: -1.5, max: 21.0, min: 12.25, codigo: 61, dia: false, sensacion: -3.1, humedad: 81.0, viento: 9.4 }));
+    }
+
+    #[test]
+    fn los_emojis_no_se_pierden() {
+        let de = |j: &str| cadena(&format!("{{\"t\":\"{j}\"}}"), "t");
+        assert_eq!(de(r"hola \ud83d\ude0a adi\u00f3s").as_deref(), Some("hola \u{1F60A} adiós"));
+        assert_eq!(de(r"\ud83d\ude0a\ud83d\ude0a").as_deref(), Some("\u{1F60A}\u{1F60A}"));
+        // Medio emoji suelto: un espacio, y lo que sigue se conserva.
+        assert_eq!(de(r"a\ud83db \ud83d\u00f3 \ude0a \ud83d\n").as_deref(), Some("a b  ó     "));
+        assert_eq!((de(r"\ud83d\ude"), de(r"\ud83")), (None, None));
     }
 
     #[test]

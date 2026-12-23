@@ -404,6 +404,7 @@ const TEXTOS: &[(&str, &str, &str)] = &[
     ("Copia un texto y pulsa Guardar. Solo queda en memoria", "Copy some text and click Save. Kept in memory only", "Copie um texto e clique em Salvar. Fica só na memória"),
     ("Archivos guardados", "Files saved", "Arquivos salvos"),
     ("Captura guardada", "Screenshot saved", "Captura salva"),
+    ("Guardando la captura…", "Saving the image…", "Salvando a captura…"),
     ("No se pudo guardar la captura", "Could not save the image", "Não foi possível salvar"),
     ("No hay archivos ni capturas", "No files or images copied", "Nada copiado para colar"),
     ("No se pudo abrir: ¿sigue ahí?", "Could not open: moved?", "Não abriu: ainda está lá?"),
