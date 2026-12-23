@@ -235,7 +235,7 @@ impl Filo {
 }
 
 /// true si Windows tiene las dos ventanas en capas distintas. La consulta no esta documentada: sin ella, false.
-unsafe fn otra_capa(a: HWND, b: HWND) -> bool {
+pub unsafe fn otra_capa(a: HWND, b: HWND) -> bool {
     static HAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let (mut x, mut y) = (0u32, 0u32);
     *HAY.get_or_init(|| existe("user32.dll", "GetWindowBand")) && GetWindowBand(a, &mut x) != 0 && GetWindowBand(b, &mut y) != 0 && x != y

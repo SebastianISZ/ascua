@@ -220,6 +220,37 @@ unsafe fn prioridad(atento: bool) {
     SetProcessInformation(yo, PROCESS_POWER_THROTTLING, &st as *const _ as *const c_void, std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32);
 }
 
+/// Puntos por pulgada de la pantalla donde esta la barra de tareas.
+unsafe fn dpi_de_la_barra() -> u32 {
+    let dpi = recorte::barra().map_or(0, |(h, _)| GetDpiForWindow(h));
+    if dpi > 0 { dpi } else { GetDpiForSystem() }
+}
+
+fn escala_de(dpi: u32) -> f64 {
+    (dpi as f64 / 96.0).max(1.0)
+}
+
+/// Cambio la escala de Windows: las ventanas hechas a la medida anterior se rehacen.
+unsafe fn reescalar(e: &mut Estado, esc: f64) {
+    e.esc = esc;
+    // Fuera del estado antes de destruirlas: al hacerlo Windows vuelve a llamar aqui.
+    let viejas = (e.flyout.take(), e.gestion.take(), e.mezclador.take(), e.isla.take());
+    drop(viejas);
+    colocar_panel(e);
+    colocar_barra(e);
+}
+
+/// Devuelve a la barra su forma, color y transparencia sin esperar a que algo cambie.
+unsafe fn reaplicar_barra(e: &mut Estado) {
+    barra::aplicar(e.modo());
+    barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
+    if let Some(i) = e.islas.as_ref() {
+        i.pedir();
+    }
+    colocar_barra(e);
+    recorte::rescatar(GetForegroundWindow());
+}
+
 /// Lo que muestra el panel con estos ajustes, la escala a la que cabe en su pantalla y donde queda.
 unsafe fn medidas(cfg: &Config, discos: usize, bateria: bool, esc: f64, iconos: &[RECT]) -> (ui::Forma, f64, POINT) {
     let forma = ui::Forma { sec: cfg.secciones(), discos, graficas: cfg.graficas, bateria: cfg.bateria && bateria };
@@ -712,6 +743,10 @@ unsafe fn tick() {
     let Some(e) = estado() else { return };
     // Las ventanas de interfaz solo existen mientras se ven: al ocultarse se destruyen y devuelven su memoria.
     let ahora = GetTickCount64();
+    let esc = escala_de(dpi_de_la_barra());
+    if recorte::barra().is_some() && (esc - e.esc).abs() > 0.001 {
+        reescalar(e, esc);
+    }
     // Con el tema sincronizado, el modo sigue al de Windows: si cambio, se repinta todo.
     if tema::refrescar() {
         e.pintor.invalidar();
@@ -1552,13 +1587,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             (e.sonido_en_bandeja, e.voz) = (false, None);
             e.en_bandeja = bandeja::anadir(h, bandeja::ASCUA, e.icono, "Ascua"); // el Explorador se reinicio: volver a poner el icono
             // La barra es otra ventana, sin forma ni color: se le devuelven ya, sin esperar al tic.
-            barra::aplicar(e.modo());
-            barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
-            if let Some(i) = e.islas.as_ref() {
-                i.pedir();
-            }
-            colocar_barra(e);
-            recorte::rescatar(GetForegroundWindow());
+            reaplicar_barra(e);
             return 0;
         }
         // Aviso de Windows: ventana creada (1) o cerrada (2). Cambiar de ventana no mueve los botones.
@@ -1801,6 +1830,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         MSG_GESTION => {
             abrir_gestion();
             0
+        }
+        // Al despertar de una suspension (PBT_APMRESUMEAUTOMATIC) la barra puede volver como la trae Windows.
+        WM_POWERBROADCAST => {
+            if let Some(e) = estado().filter(|_| wp == 0x12) {
+                reaplicar_barra(e);
+            }
+            1
         }
         WM_DISPLAYCHANGE => {
             // Cambio de resolucion o de monitores (tambien lo provoca un juego al cambiar la resolucion): recolocar el panel.
@@ -2149,8 +2185,12 @@ fn main() {
             return;
         }
         prioridad(false);
-        SetProcessDPIAware();
-        let escala = (GetDpiForSystem() as f64 / 96.0).max(1.0);
+        // Por pantalla: asi las medidas siguen siendo pixeles reales aunque la escala cambie con Ascua abierta. -4 es
+        // PER_MONITOR_AWARE_V2; si Windows no lo admite, queda como antes.
+        if SetProcessDpiAwarenessContext(-4) == 0 {
+            SetProcessDPIAware();
+        }
+        let escala = escala_de(dpi_de_la_barra());
         let hinst = GetModuleHandleW(std::ptr::null());
         let clase_gui = w(CLASE_GUI);
         // Iconos de la aplicacion: el grande lo usa la barra de tareas y Alt+Tab, el pequeno la bandeja y la barra de titulo.
@@ -2318,6 +2358,11 @@ fn main() {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn la_escala_sale_de_los_puntos_por_pulgada() {
+        assert_eq!((escala_de(0), escala_de(96), escala_de(120), escala_de(144)), (1.0, 1.0, 1.25, 1.5));
+    }
 
     /// Diagnostico: cuanto tarda cada parte de un tic que no es leer sensores. `cargo test --release -- --ignored --nocapture coste`
     #[test]

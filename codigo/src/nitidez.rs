@@ -100,6 +100,9 @@ impl Nitidez {
             self.ronda = self.ronda.wrapping_add(1);
         }
         p.ronda = self.ronda;
+        if self.debajo(p.barra as HWND) {
+            return REPOSO_MS;
+        }
         let mut c = POINT::default();
         let s = p.sitio;
         if GetCursorPos(&mut c) != 0 && c.x >= s.0 && c.x < s.2 && c.y >= s.1 && c.y < s.3 {
@@ -111,6 +114,9 @@ impl Nitidez {
 
     /// Mientras la barra se desliza, sus iconos van con ella: vale la imagen de la ultima vez hasta que haya otra.
     pub unsafe fn acompasar(&mut self, barra: HWND, r: &RECT, asoma: f64) {
+        if self.debajo(barra) {
+            return;
+        }
         crate::recorte::acompasar(self.hwnd, r, asoma);
         if !self.visible && self.puesta == Some((r.left, r.top, r.right, r.bottom)) {
             self.visible = true;
@@ -132,6 +138,9 @@ impl Nitidez {
 
     /// Lleva a la pantalla la ultima imagen, justo encima de la barra.
     pub unsafe fn presentar(&mut self, barra: HWND) {
+        if self.debajo(barra) {
+            return;
+        }
         let Some(c) = self.capa.lock().ok().and_then(|mut c| c.take()) else { return self.encima(barra) };
         // Una imagen sin un solo trazo (la barra aun sin pintar) no sirve de copia; si no, fallar la esconde.
         if !sirve(&c.px) {
@@ -152,6 +161,16 @@ impl Nitidez {
         }
         self.encima(barra);
         crate::barra::copia(true);
+    }
+
+    /// Con Inicio abierto sobre un juego, Windows sube la barra a una capa donde la copia no puede entrar: quedaria debajo
+    /// y los iconos se verian apagados. Se esconde, la barra queda opaca y en el siguiente aviso se vuelve a mirar.
+    unsafe fn debajo(&mut self, barra: HWND) -> bool {
+        let si = crate::filo::otra_capa(barra, self.hwnd);
+        if si {
+            self.ocultar();
+        }
+        si
     }
 
     /// Lo que tape la barra (Inicio, un juego) tapa tambien los iconos.
