@@ -4,6 +4,7 @@
 
 use crate::com::*;
 use crate::win::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -84,13 +85,15 @@ pub type Lectura = Option<Vec<RECT>>;
 pub struct Vigia {
     tx: Sender<usize>,
     datos: Arc<Mutex<Lectura>>,
+    epoca: Arc<AtomicU64>,
 }
 
 impl Vigia {
     pub fn nuevo(avisar: HWND, msg: u32, tipo: i64) -> Vigia {
         let (tx, rx) = channel::<usize>();
         let datos: Arc<Mutex<Lectura>> = Arc::new(Mutex::new(None));
-        let (salida, avisar) = (datos.clone(), avisar as usize);
+        let epoca: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
+        let (salida, ep_hilo, avisar) = (datos.clone(), epoca.clone(), avisar as usize);
         let _ = std::thread::Builder::new().name("barra".into()).spawn(move || unsafe {
             if CoInitializeEx(std::ptr::null_mut(), 0) < 0 {
                 return;
@@ -101,7 +104,11 @@ impl Vigia {
                     while let Ok(otro) = rx.try_recv() {
                         h = otro; // varias peticiones juntas: basta con una lectura
                     }
+                    let ep = ep_hilo.load(Ordering::Acquire);
                     let nueva = uia.as_ref().and_then(|u| u.leer(h as HWND));
+                    if ep_hilo.load(Ordering::Acquire) != ep {
+                        continue; // la barra cambio de lado mientras leiamos: descartar coordenadas viejas
+                    }
                     let cambio = salida.lock().map_or(false, |mut d| {
                         let c = *d != nueva;
                         *d = nueva;
@@ -114,7 +121,7 @@ impl Vigia {
             }
             CoUninitialize();
         });
-        Vigia { tx, datos }
+        Vigia { tx, datos, epoca }
     }
 
     pub fn pedir(&self, barra: HWND) {
@@ -123,6 +130,14 @@ impl Vigia {
 
     pub fn lectura(&self) -> Lectura {
         self.datos.lock().ok().and_then(|d| d.clone())
+    }
+
+    /// Borra la ultima lectura e invalida cualquier lectura en vuelo para no aplicar botones de otra orientacion.
+    pub fn limpiar(&self) {
+        self.epoca.fetch_add(1, Ordering::Release);
+        if let Ok(mut d) = self.datos.lock() {
+            *d = None;
+        }
     }
 }
 

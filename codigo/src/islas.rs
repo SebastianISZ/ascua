@@ -8,8 +8,10 @@ use crate::win::*;
 use std::ptr::null_mut;
 
 const MARGEN: f64 = 8.0; // de los bordes de la pantalla
+const MARGEN_AMPLIO: f64 = 12.0; // para Capsula y Arco: aire adicional en los extremos
 /// Lo que sobresale un bloque a los lados de sus botones. Con extremos redondos, lo justo para no morder la esquina del ultimo.
 const LADO: f64 = 5.0;
+const LADO_AMPLIO: f64 = 8.0;
 const PUNTA: f64 = 13.0;
 const UNIR: f64 = 28.0; // botones mas juntos que esto comparten bloque
 /// Repaso por si algo cambio sin aviso. Leer la barra tarda unos 27 ms: lo normal es leer solo con avisos.
@@ -40,9 +42,10 @@ fn agrupar(botones: &[(i32, i32)], ancho: i32, s: f64, borde: f64) -> Vec<(i32, 
     g
 }
 
-/// La barra como una sola pieza separada de los bordes. No depende de los botones.
-pub fn entera(r: &RECT, s: f64) -> Vec<(i32, i32)> {
-    let m = (MARGEN * s).round() as i32;
+/// La barra como una sola pieza con el margen del estilo `modo`.
+pub fn entera_modo(r: &RECT, s: f64, modo: u8) -> Vec<(i32, i32)> {
+    let base = if modo == crate::barra::CAPSULA { MARGEN_AMPLIO } else { MARGEN };
+    let m = (base * s).round() as i32;
     vec![(m, medidas(r).0 - m)]
 }
 
@@ -63,6 +66,13 @@ impl Islas {
         if let Some((h, _)) = crate::recorte::barra() {
             self.vigia.pedir(h);
         }
+    }
+
+    /// Limpia la cache tras cambiar la barra de lado para releer al instante sin mezclar coordenadas viejas.
+    pub fn invalidar(&mut self) {
+        self.prox = 0;
+        self.reloj = (0, 0);
+        self.vigia.limpiar();
     }
 
     /// Bloques vigentes. Con la barra oculta no se lee nada: ya se leera al asomar.
@@ -87,7 +97,12 @@ impl Islas {
         }
         let desde = tumbar(*r, de_pie).left;
         let botones: Vec<(i32, i32)> = self.vigia.lectura().unwrap_or_default().iter().map(|b| tumbar(*b, de_pie)).map(|b| (b.left - desde, b.right - desde)).collect();
-        agrupar(&botones, medidas(r).0, s, if modo == crate::barra::PILDORAS { PUNTA } else { LADO })
+        let borde = match modo {
+            crate::barra::PILDORAS | crate::barra::CAPSULA => PUNTA,
+            crate::barra::CRISTAL | crate::barra::ARCO => LADO_AMPLIO,
+            _ => LADO,
+        };
+        agrupar(&botones, medidas(r).0, s, borde)
     }
 }
 

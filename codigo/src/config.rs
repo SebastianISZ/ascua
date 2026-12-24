@@ -21,7 +21,7 @@ pub const TONO_NINGUNO: u8 = 7;
 pub const TONO_PROPIO: u8 = 255;
 
 /// Cuantos estilos de barra de tareas hay.
-pub const ESTILOS: u8 = 8;
+pub const ESTILOS: u8 = 12;
 
 /// Tema: 0 sincronizado con Windows, 1 claro, 2 oscuro.
 pub const TEMA_WINDOWS: u8 = 0;
@@ -46,7 +46,7 @@ pub struct Config {
     pub v: [bool; N],
     pub tono: u8,
     pub tema: u8,
-    /// Estilo de la barra de tareas: 0 normal, 1 transparente, 2 vidrio, 3 solido, 4 islas, 5 pildoras, 6 flotante, 7 pestanas.
+    /// Estilo de la barra de tareas: 0 normal, 1 transparente, 2 vidrio, 3 solido, 4 islas, 5 pildoras, 6 flotante, 7 pestanas, 8 capsula, 9 cristal, 10 cinta, 11 arco.
     pub barra: u8,
     /// Transparencia de la barra: 0 ninguna, 1 suave, 2 media, 3 alta.
     pub traslucida: u8,
@@ -304,7 +304,7 @@ mod pruebas {
         assert!(c.v.iter().all(|v| *v));
         assert!(c.mezclador && !interpretar("mezclador=0").mezclador);
         assert!(!c.ocultar && interpretar("ocultar=1").ocultar && !interpretar("ocultar=si").ocultar);
-        assert_eq!((interpretar("barra=7").barra, interpretar("barra=8").barra), (7, 0));
+        assert_eq!((interpretar("barra=7").barra, interpretar("barra=8").barra, interpretar("barra=11").barra, interpretar("barra=12").barra), (7, 8, 11, 0));
         assert_eq!((c.tono, c.tema, c.barra), (TONO_AUTO, TEMA_WINDOWS, 0));
         assert_eq!((interpretar("tema=claro").tema, interpretar("tema=oscuro").tema), (TEMA_CLARO, TEMA_OSCURO));
     }

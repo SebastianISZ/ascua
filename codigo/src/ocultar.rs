@@ -107,6 +107,8 @@ pub struct Ocultar {
     paso: u8,
     pub asomada: bool,
     /// El raton toco el borde y corre la espera.
+    /// true si `OleInitialize` tuvo exito en este hilo y toca llamar a `OleUninitialize` al soltar.
+    ole: bool,
     pub esperando: bool,
     libre: u8,
     raton: (i32, i32),
@@ -129,10 +131,10 @@ impl Ocultar {
             return None;
         }
         SetLayeredWindowAttributes(zona, 0, 1, 2); // casi transparente: con opacidad 0 no recibiria el raton
-        OleInitialize(null_mut());
+        let ole = matches!(OleInitialize(null_mut()), 0 | 1); // S_OK | S_FALSE
         let mut destino = Box::new(Destino { tabla: &TABLA.0, zona });
-        let puesto = RegisterDragDrop(zona, &mut *destino as *mut Destino as *mut c_void) == 0;
-        Some(Ocultar { destino: puesto.then_some(destino), zona, puesta: None, paso: PASOS, asomada: true, esperando: false, libre: 0, raton: (0, 0) })
+        let puesto = ole && RegisterDragDrop(zona, &mut *destino as *mut Destino as *mut c_void) == 0;
+        Some(Ocultar { destino: puesto.then_some(destino), zona, puesta: None, paso: PASOS, asomada: true, ole, esperando: false, libre: 0, raton: (0, 0) })
     }
 
     /// Fraccion visible de la barra. Frena al llegar: casi un tercio aparece ya en el primer cuadro.
@@ -226,6 +228,9 @@ impl Drop for Ocultar {
                 RevokeDragDrop(self.zona);
             }
             DestroyWindow(self.zona);
+            if self.ole {
+                OleUninitialize();
+            }
         }
     }
 }
@@ -235,7 +240,7 @@ mod pruebas {
     use super::*;
 
     fn prueba() -> Ocultar {
-        Ocultar { destino: None, zona: null_mut(), puesta: None, paso: PASOS, asomada: true, esperando: false, libre: 0, raton: (0, 0) }
+        Ocultar { destino: None, zona: null_mut(), puesta: None, paso: PASOS, asomada: true, ole: false, esperando: false, libre: 0, raton: (0, 0) }
     }
 
     #[test]

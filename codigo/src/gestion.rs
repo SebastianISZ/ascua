@@ -282,18 +282,22 @@ pub fn dibujar_flyout(l: &mut Lienzo, cfg: &Config, ctx: &Contexto, estado: &str
     }
 
     // Estilo de la barra de tareas
+    let estilo_mostrado = match hover {
+        Some(Accion::Barra(i)) => i,
+        _ => cfg.barra,
+    };
     tarjeta(l, (16.0, 224.0, 328.0, 158.0), false, false);
     l.sello(28.0, 236.0, 36.0, 10.0, None);
     l.icono(1, 36.0, 244.0, SEC());
     l.texto(76.0, 234.0, "Barra de tareas", F_SEMI14, TEXTO(), false);
-    l.texto(76.0, 255.0, &format!("{}: {}", t("Estilo"), t(ESTILOS[cfg.barra as usize % ESTILOS.len()].0)), F_REG12, SEC(), false);
+    l.texto(76.0, 255.0, &format!("{}: {}", t("Estilo"), t(ESTILOS[estilo_mostrado as usize % ESTILOS.len()].0)), F_REG12, if hover.is_some_and(|h| matches!(h, Accion::Barra(_))) { ACENTO_TXT() } else { SEC() }, false);
     for i in 0..crate::barra::ESTILOS {
-        let (x, y) = (28.0 + (i % 4) as f64 * 78.0, 284.0 + (i / 4) as f64 * 46.0);
-        eleccion(l, &mut z, hover, (x, y, 70.0, 40.0, 10.0), cfg.barra == i, Accion::Barra(i));
-        miniatura(l, (x + 5.0, y + 5.0, 60.0, 30.0, 6.0), i, 0, ctx.lado);
+        let (x, y) = (28.0 + (i % 4) as f64 * 78.0, 282.0 + (i / 4) as f64 * 30.0);
+        eleccion(l, &mut z, hover, (x, y, 70.0, 26.0, 8.0), cfg.barra == i, Accion::Barra(i));
+        miniatura(l, (x + 4.0, y + 3.0, 62.0, 20.0, 4.0), i, 0, ctx.lado);
     }
 
-    let accesos = [(Accion::AbrirMezclador, 2, "Mezclador", false), (Accion::AbrirMicro, 25, "Micrófono", false), (Accion::VerIsla(crate::isla::P_CONTROLES), 45, "Isla", false), (Accion::Alt(CONG_TAPADO), 11, "Pausa", cfg.v[CONG_TAPADO])];
+    let accesos = [(Accion::AbrirMezclador, 2, "Mezclador", false), (Accion::AbrirMicro, 25, "Micrófono", false), (Accion::VerIsla(crate::isla::P_CONTROLES), 45, "Isla", false), (Accion::Alt(CONG_TAPADO), 11, "Pausa", false)];
     for (i, (a, ico, n, on)) in accesos.into_iter().enumerate() {
         let x = 16.0 + i as f64 * 84.0;
         eleccion(l, &mut z, hover, (x, 394.0, 76.0, 72.0, 16.0), on, a);
@@ -392,6 +396,10 @@ const ESTILOS: [(&str, &str); crate::barra::ESTILOS as usize] = [
     ("Píldoras", "Bloques con los extremos redondos"),
     ("Flotante", "Una sola pieza separada de los bordes"),
     ("Pestañas", "Bloques pegados al borde de la pantalla"),
+    ("Cápsula", "Una barra continua con extremos redondos"),
+    ("Cristal", "Islas con brillo de vidrio y tu acento"),
+    ("Cinta", "Una pieza continua pegada al borde"),
+    ("Arco", "Bloques suaves con fino contorno de color"),
 ];
 
 fn cabecera(l: &mut Lienzo, titulo: &str, sub: &str) {
@@ -433,14 +441,27 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
             _ => (base, op),
         };
         if crate::barra::recortada(modo) {
+            use crate::barra::{ARCO, CAPSULA, CINTA, CRISTAL, PILDORAS};
             // Los mismos bloques, uno encima de otro.
             let aire = (bh * 0.12).max(1.0);
             let una = [(y + aire, h - 2.0 * aire)];
             let tres = [(y + aire, h * 0.18), (y + h * 0.31, h * 0.38), (y + h * 0.76, h * 0.24 - aire)];
             let ancho = bh - 2.0 * aire;
-            let redondo = if modo == crate::barra::PILDORAS { ancho / 2.0 } else { ancho / 4.0 };
-            for &(by, al) in if modo == crate::barra::FLOTANTE { &una[..] } else { &tres[..] } {
-                l.rrect(bx + aire, by, ancho, al, redondo, base, op);
+            let redondo = match modo {
+                PILDORAS | CAPSULA => ancho / 2.0,
+                ARCO => (ancho / 2.0).min(5.0 * k),
+                CRISTAL => (ancho / 2.0).min(4.0 * k),
+                _ => ancho / 4.0,
+            };
+            let fill = if modo == CRISTAL { rgb(cr, cg, cb) } else { base };
+            let fo = if modo == CRISTAL { (0.65 * op).max(0.25) } else { op };
+            for &(by, al) in if crate::barra::continua(modo) { &una[..] } else { &tres[..] } {
+                let bx0 = if modo == CINTA && der { bx + aire } else if modo == CINTA { bx } else { bx + aire };
+                let an0 = if modo == CINTA { bh - aire } else { ancho };
+                l.rrect(bx0, by, an0, al, redondo, fill, fo);
+                if g && (modo == ARCO || modo == CRISTAL) {
+                    l.borde(bx0, by, an0, al, redondo, ACENTO(), if modo == ARCO { 0.70 } else { 0.45 });
+                }
             }
         } else {
             l.rrect(bx, y, bh, h, r.min(bh / 2.0), c, o);
@@ -455,29 +476,55 @@ fn miniatura(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), modo: u
     }
     match modo {
         crate::barra::NORMAL => l.tapa(x, by, w, bh, r, base, op, abajo),
-        crate::barra::VIDRIO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), 0.55 * op, abajo),
-        crate::barra::SOLIDO => l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), op, abajo),
+        crate::barra::TRANSPARENTE => l.borde(x + 1.0, by + 1.0, w - 2.0, bh - 2.0, r.min(bh / 2.0), if osc { rgb(255, 255, 255) } else { CARBON_FIJO }, 0.42),
+        crate::barra::VIDRIO => {
+            l.tapa(x, by, w, bh, r, rgb(cr, cg, cb), 0.50 * op, abajo);
+            l.rrect(x + 2.0, by + if abajo { 1.0 } else { bh - 2.0 }, (w - 4.0).max(2.0), 1.5, 0.75, BLANCO, if osc { 0.25 } else { 0.45 });
+        }
+        crate::barra::SOLIDO => {
+            l.tapa(x, by, w, bh, r, mezcla(rgb(cr, cg, cb), ACENTO(), 0.28), op, abajo);
+            l.borde(x + 0.5, by + 0.5, w - 1.0, bh - 1.0, r.min(bh / 2.0), ACENTO(), 0.55);
+        }
         _ => {}
     }
     let ancho_ap = (n - 1) as f64 * paso + t;
     let ini = x + (w - ancho_ap) / 2.0;
     let (izq, der) = if g { (74.0, 110.0) } else { (18.0 * k, 26.0 * k) };
     if crate::barra::recortada(modo) {
-        use crate::barra::{FLOTANTE, PESTANAS, PILDORAS};
+        use crate::barra::{ARCO, CAPSULA, CINTA, CRISTAL, PESTANAS, PILDORAS};
         let aire = if g { 3.0 } else { 2.0 * k };
         let (alto, r0) = (bh - 2.0 * aire, if g { 7.0 } else { 3.0 * k });
-        // En Pestanas, los bloques de los extremos se apartan de la esquina redondeada de la pantalla.
-        let e = if modo == PESTANAS { (r * 0.7).max(m) } else { m };
+        let pegada = matches!(modo, PESTANAS | CINTA);
+        // En Pestanas y Cinta, los bloques de los extremos se apartan de la esquina redondeada de la pantalla.
+        let e = if pegada { (r * 0.7).max(m) } else { m };
         let tres = [(x + e, izq - e + m), (ini - m, ancho_ap + 2.0 * m), (x + w - m - der, der + m - e)];
-        let una = [(x + m, w - 2.0 * m)];
-        for &(bx, bw) in if modo == FLOTANTE { &una[..] } else { &tres[..] } {
-            match modo {
-                PESTANAS => l.tapa(bx, if abajo { by + aire } else { by }, bw, bh - aire, r0, base, op, !abajo),
-                PILDORAS => l.rrect(bx, by + aire, bw, alto, alto / 2.0, base, op),
-                _ => l.rrect(bx, by + aire, bw, alto, r0, base, op),
+        let una = [(x + e, w - 2.0 * e)];
+        let fill = if modo == CRISTAL { rgb(cr, cg, cb) } else { base };
+        let fo = if modo == CRISTAL { (0.68 * op).max(0.30) } else { op };
+        for &(bx, bw) in if crate::barra::continua(modo) { &una[..] } else { &tres[..] } {
+            let rr = match modo {
+                PILDORAS | CAPSULA => alto / 2.0,
+                ARCO => if g { 10.0 } else { 4.8 * k },
+                CRISTAL => if g { 8.5 } else { 3.8 * k },
+                CINTA => if g { 9.0 } else { 4.2 * k },
+                _ => r0,
+            };
+            if pegada {
+                l.tapa(bx, if abajo { by + aire } else { by }, bw, bh - aire, rr, fill, fo, !abajo);
+            } else {
+                l.rrect(bx, by + aire, bw, alto, rr, fill, fo);
+                if modo == CRISTAL {
+                    l.rrect(bx + rr * 0.35, by + aire + 1.0, (bw - rr * 0.7).max(2.0), (alto * 0.34).max(1.5), 1.0, BLANCO, if osc { 0.22 } else { 0.38 });
+                }
             }
-            if g && modo != PESTANAS {
-                l.borde(bx, by + aire, bw, alto, if modo == PILDORAS { alto / 2.0 } else { r0 }, if osc { rgb(255, 255, 255) } else { CARBON_FIJO }, 0.18);
+            let (bc, ba) = match modo {
+                ARCO => (ACENTO(), if g { 0.85 } else { 0.80 }),
+                CRISTAL => (ACENTO(), if g { 0.62 } else { 0.58 }),
+                PILDORAS | CAPSULA => (if osc { rgb(255, 255, 255) } else { CARBON_FIJO }, if g { 0.30 } else { 0.26 }),
+                _ => (if osc { rgb(255, 255, 255) } else { CARBON_FIJO }, if g { 0.24 } else { 0.20 }),
+            };
+            if !pegada {
+                l.borde(bx, by + aire, bw, alto, rr, bc, ba);
             }
         }
     }
@@ -636,7 +683,13 @@ fn pagina_perfiles(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contex
         l.texto(x + 36.0, 279.0, ESTILOS[p.barra as usize % ESTILOS.len()].0, F_SEMI13, TEXTO(), false);
         let sec = [p.v[CPU], p.v[MEM], p.v[GPU], p.v[DISCO], p.v[RED], p.v[PROC]];
         l.texto(x + 16.0, 301.0, &if p.v[MIRADOR] { cuantas(&sec) } else { t("Mirador apagado").to_string() }, F_REG12, SEC(), false);
-        accion_boton(l, z, hover, x + 16.0, 328.0, 176.0, "Usar", true, Accion::UsarPerfil(k));
+        if en_uso {
+            l.rrect(x + 16.0, 328.0, 176.0, 40.0, 14.0, ACENTO(), 0.14);
+            l.borde(x + 16.0, 328.0, 176.0, 40.0, 14.0, ACENTO(), 0.35);
+            l.texto_centrado(x + 104.0, 338.0, "Activo", F_SEMI13, ACENTO_TXT());
+        } else {
+            accion_boton(l, z, hover, x + 16.0, 328.0, 176.0, "Usar", true, Accion::UsarPerfil(k));
+        }
         accion_boton(l, z, hover, x + 16.0, 374.0, 176.0, if ctx.confirmar == Some(k) { "Pulsa otra vez" } else { "Reemplazar" }, false, Accion::GuardarPerfil(k));
     }
     l.texto(CX, 443.0, "Cada perfil recuerda la barra de tareas, el tema, el tono y el Mirador.", F_REG14, TEXTO(), false);
@@ -780,18 +833,18 @@ pub fn numero(a: Accion) -> i32 {
 
 fn pagina_barra(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto, hover: Option<Accion>) {
     cabecera(l, "Barra de tareas", "Elige cómo se ve, dónde va y si se esconde");
-    miniatura(l, (CX, 132.0, CW, 84.0, 16.0), cfg.barra, cfg.traslucida, ctx.lado);
-    let vy = [137.0, 163.0, 150.0, 150.0][ctx.lado as usize % 4];
-    l.rrect(441.0, vy, 328.0, 48.0, 14.0, FONDO(), 0.94);
+    miniatura(l, (CX, 128.0, CW, 68.0, 14.0), cfg.barra, cfg.traslucida, ctx.lado);
+    let vy = [131.0, 151.0, 140.0, 140.0][ctx.lado as usize % 4];
+    l.rrect(441.0, vy, 328.0, 42.0, 12.0, FONDO(), 0.94);
     let (nombre, que) = ESTILOS[cfg.barra as usize % ESTILOS.len()];
-    l.texto(457.0, vy + 5.0, &format!("{}: {}", t("Así se ve"), t(nombre)), F_SEMI13, TEXTO(), false);
-    l.texto(457.0, vy + 24.0, que, F_REG12, SEC(), false);
-    rotulo(l, 225.0, "ESTILO");
+    l.texto(457.0, vy + 3.0, &format!("{}: {}", t("Así se ve"), t(nombre)), F_SEMI13, TEXTO(), false);
+    l.texto(457.0, vy + 20.0, que, F_REG12, SEC(), false);
+    rotulo(l, 205.0, "ESTILO");
     for (i, (t, _)) in ESTILOS.iter().enumerate() {
-        let (x, y, m) = (CX + (i % 4) as f64 * 165.0, 244.0 + (i / 4) as f64 * 76.0, i as u8);
-        eleccion(l, z, hover, (x, y, 153.0, 70.0, 14.0), cfg.barra == m, Accion::Barra(m));
-        miniatura(l, (x + 12.0, y + 7.0, 129.0, 38.0, 8.0), m, 0, ctx.lado);
-        l.texto_centrado(x + 76.5, y + 48.0, t, if cfg.barra == m { F_SEMI13 } else { F_REG12 }, if cfg.barra == m { TEXTO() } else { SEC() });
+        let (x, y, m) = (CX + (i % 4) as f64 * 165.0, 222.0 + (i / 4) as f64 * 58.0, i as u8);
+        eleccion(l, z, hover, (x, y, 153.0, 52.0, 12.0), cfg.barra == m, Accion::Barra(m));
+        miniatura(l, (x + 12.0, y + 5.0, 129.0, 24.0, 6.0), m, 0, ctx.lado);
+        l.texto_centrado(x + 76.5, y + 31.0, t, if cfg.barra == m { F_SEMI13 } else { F_REG12 }, if cfg.barra == m { TEXTO() } else { SEC() });
     }
     l.texto(CX, 409.0, "Posición", F_SEMI14, TEXTO(), false);
     if ctx.movible == Some(true) {
@@ -1291,7 +1344,7 @@ mod pruebas {
         assert!(ir(0, Accion::Alt(GPU), Dir::Der) == Accion::Alt(GPU));
         assert!(ir(0, Accion::Esquina(0), Dir::Der) == Accion::Esquina(1) && ir(0, Accion::Esquina(0), Dir::Abajo) == Accion::Mover);
         assert!(ir(P_AVISOS, Accion::TempMax(80), Dir::Der) == Accion::TempMax(85) && ir(P_AVISOS, Accion::TempMax(80), Dir::Abajo) == Accion::AvisoDisco);
-        assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && matches!(ir(P_BARRA, Accion::Barra(6), Dir::Abajo), Accion::Lado(_)) && ir(P_BARRA, Accion::Lado(1), Dir::Abajo) == Accion::Traslucida(1));
+        assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && ir(P_BARRA, Accion::Barra(6), Dir::Abajo) == Accion::Barra(10) && matches!(ir(P_BARRA, Accion::Barra(10), Dir::Abajo), Accion::Lado(_)) && ir(P_BARRA, Accion::Lado(1), Dir::Abajo) == Accion::Traslucida(1));
         assert!(ir(P_BARRA, Accion::Traslucida(1), Dir::Der) == Accion::Traslucida(2) && ir(P_BARRA, Accion::Traslucida(1), Dir::Abajo) == Accion::Ocultar);
     }
 

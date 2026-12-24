@@ -190,7 +190,10 @@ pub unsafe fn leer_canales(d: &Com, activas: bool, nombres: &mut HashMap<u32, (S
         let (nombre, ruta) = if sistema(c.0) == 0 {
             (SISTEMA.to_string(), String::new())
         } else {
-            let pid = leer_i32(&c, 14)? as u32;
+            let Some(pid) = leer_i32(&c, 14).map(|p| p as u32) else {
+                completa = false;
+                continue;
+            };
             if !nombres.contains_key(&pid) {
                 let propia = programa::ruta_de(pid);
                 let quien = match programa::nombre(&propia).filter(|_| !es_webview(&propia)) {

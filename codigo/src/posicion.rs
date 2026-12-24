@@ -6,7 +6,7 @@ use crate::audio::Fin;
 use crate::com::{como, metodo, obj, Com, Guid, Obj};
 use crate::win::*;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::time::Duration;
 
 pub const ABAJO: u8 = 0;
@@ -48,7 +48,13 @@ unsafe fn ajuste() -> Option<Com> {
     let cual = Texto::de(AJUSTE)?;
     // Lo que devuelve se comprueba: es una interfaz interna y otra version de Windows podria traer otra.
     let a = como(&obj(f(cual.0, &mut p, null_mut()), p)?, &IID_AJUSTE)?;
-    std::thread::sleep(Duration::from_millis(400)); // el ajuste se carga por su cuenta; antes responde vacio
+    // El ajuste se carga por su cuenta: en vez de esperar 400 ms fijos, preguntamos cada 50 ms hasta 600 ms.
+    for _ in 0..12 {
+        if leer(&a).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     Some(a)
 }
 
@@ -89,11 +95,19 @@ pub fn disponible() -> Option<bool> {
     }
 }
 
+/// Turno del ultimo cambio de lado pedido: un hilo antiguo nunca pisa una eleccion mas reciente.
+static TURNO: AtomicU64 = AtomicU64::new(0);
+
 /// Lleva la barra a ese lado, en otro hilo.
 pub fn poner(lado: u8) {
+    let mio = TURNO.fetch_add(1, Ordering::AcqRel) + 1;
     std::thread::spawn(move || unsafe {
         let _fin = Fin::libre();
-        if let Some(a) = ajuste().filter(|a| leer(a) != Some(lado as i32)) {
+        let Some(a) = ajuste() else { return };
+        if TURNO.load(Ordering::Acquire) != mio {
+            return; // el usuario pidio otro lado mientras cargaba
+        }
+        if leer(&a).is_some_and(|v| v != lado as i32) {
             escribir(&a, lado);
             std::thread::sleep(Duration::from_millis(1500)); // que termine de moverla antes de soltar el ajuste
         }

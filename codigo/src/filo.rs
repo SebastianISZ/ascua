@@ -108,10 +108,6 @@ fn mezcla(a: u32, b: u32, t: f64) -> u32 {
     [16, 8, 0].map(|i| ((canal(a, i) * (1.0 - t) + canal(b, i) * t).round() as u32) << i).into_iter().sum()
 }
 
-fn brillo(c: u32, luz: f64) -> u32 {
-    mezcla(c, 0xFF_FFFF, BRILLO * luz)
-}
-
 /// Como tiene que quedar el borde.
 #[derive(Clone, PartialEq)]
 pub struct Trazo {
@@ -123,6 +119,9 @@ pub struct Trazo {
     pub nivel: u8,
     pub tinte: (u32, u32, u32),
     pub oscura: bool,
+    /// Estilo de barra (para matices de Cristal y Arco) y color de acento actual (0xRRGGBB).
+    pub estilo: u8,
+    pub acento: u32,
 }
 
 type Sitio = (i32, i32, i32, i32);
@@ -195,16 +194,27 @@ impl Filo {
         if !bits.is_null() {
             let antes = SelectObject(dc, bmp);
             let px = std::slice::from_raw_parts_mut(bits, (ancho * alto) as usize); // nace transparente
-            let (linea, fuerza) = LINEA[t.oscura as usize];
+            let (linea_base, fuerza_base) = LINEA[t.oscura as usize];
+            let es_cristal = t.estilo == crate::barra::CRISTAL;
+            let es_arco = t.estilo == crate::barra::ARCO;
+            let (linea, fuerza) = if es_arco {
+                (t.acento, if t.oscura { 0.42 } else { 0.36 })
+            } else if es_cristal {
+                (mezcla(linea_base, t.acento, 0.32), if t.oscura { 0.30 } else { 0.22 })
+            } else {
+                (linea_base, fuerza_base)
+            };
             let (a, p) = crate::barra::PLACA[t.nivel as usize % 4];
             let (a, p) = (a as f64 / 255.0, p as f64 / 255.0);
             let total = 1.0 - (1.0 - a) * (1.0 - p); // la barra y, por debajo, el tinte de la placa
-            let tinte = t.tinte.0 << 16 | t.tinte.1 << 8 | t.tinte.2;
+            let tinte_base = t.tinte.0 << 16 | t.tinte.1 << 8 | t.tinte.2;
+            let tinte = if es_cristal { mezcla(tinte_base, t.acento, 0.14) } else { tinte_base };
+            let brillo_mult = if es_cristal { 1.8 } else { 1.0 };
             if t.nivel > 0 {
                 // La placa: el tono del fondo de pantalla, justo hasta donde empieza la linea.
                 for z in t.caja.enteros(&t.bloques, grueso, t.grosor) {
                     for y in z.top..z.bottom {
-                        let placa = tinta(brillo(tinte, t.caja.luz(y)), p, 0, 0.0);
+                        let placa = tinta(mezcla(tinte, 0xFF_FFFF, BRILLO * brillo_mult * t.caja.luz(y)), p, 0, 0.0);
                         for x in z.left.clamp(0, largo)..z.right.clamp(0, largo) {
                             px[en(x, y)] = placa;
                         }
@@ -217,9 +227,10 @@ impl Filo {
                         let barra = mezcla(colores[i * 2], colores[i * 2 + 1], (x - b.0) as f64 / (b.1 - b.0).max(1) as f64);
                         // Sobre barra clara la linea es negra: se marca abajo, como una sombra.
                         let luz = t.caja.luz(y);
-                        let fuerza = fuerza * (1.0 + LUZ * (2.0 * luz - 1.0) * if t.oscura { 1.0 } else { -1.0 });
-                        let tinte = if t.nivel > 0 { brillo(tinte, luz) } else { tinte };
-                        px[en(x, y)] = tinta(mezcla(tinte, barra, a / total), c * total, linea, l * fuerza);
+                        let fuerza_l = fuerza * (1.0 + LUZ * (2.0 * luz - 1.0) * if t.oscura { 1.0 } else { -1.0 });
+                        let tinte_l = if t.nivel > 0 { mezcla(tinte, 0xFF_FFFF, BRILLO * brillo_mult * luz) } else { tinte };
+                        let col_linea = if es_cristal && luz > 0.72 { mezcla(linea, 0xFF_FFFF, 0.45) } else { linea };
+                        px[en(x, y)] = tinta(mezcla(tinte_l, barra, a / total), c * total, col_linea, l * fuerza_l);
                     }
                 }
             }
@@ -349,12 +360,12 @@ mod pruebas {
     #[test]
     fn la_luz_baja_de_arriba_a_abajo() {
         assert_eq!((ISLA.luz(4), ISLA.luz(43), Caja { y0: -20, y1: 44, radio: 10.0 }.luz(0)), (1.0, 0.0, 1.0));
-        assert_eq!((brillo(0x202020, 0.0), brillo(0x000000, 1.0)), (0x202020, 0x1A1A1A));
+        assert_eq!((mezcla(0x202020, 0xFF_FFFF, 0.0), mezcla(0x000000, 0xFF_FFFF, BRILLO)), (0x202020, 0x1A1A1A));
     }
 
     #[test]
     fn el_color_se_toma_de_dentro_de_cada_bloque() {
-        let t = Trazo { caja: ISLA, bloques: vec![(10, 60), (80, 140)], grosor: 1, nivel: 0, tinte: (0, 0, 0), oscura: true };
+        let t = Trazo { caja: ISLA, bloques: vec![(10, 60), (80, 140)], grosor: 1, nivel: 0, tinte: (0, 0, 0), oscura: true, estilo: crate::barra::ISLAS, acento: 0xE8_742A };
         let fila: Vec<u32> = (0..150).map(|x| if (10..60).contains(&x) { 0x20_1F24 } else if (80..140).contains(&x) { 0x30_4050 } else { 0xE0_6080 }).collect();
         assert_eq!(leer(&fila.repeat(FILAS as usize), 150, &t), [0x20_1F24, 0x20_1F24, 0x30_4050, 0x30_4050]);
         assert_eq!(leer(&[], 150, &t), [PROPIO[1]; 4]);

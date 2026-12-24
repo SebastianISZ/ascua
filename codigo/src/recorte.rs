@@ -82,14 +82,25 @@ unsafe fn poner(h: HWND, r: HGDIOBJ) {
 }
 
 /// Filas y radio de las esquinas de los bloques en el estilo `modo`, en una barra de `alto` px.
-/// En Pestanas el bloque sobresale por el lado de la pantalla, asi solo se redondea el de dentro.
+/// En Pestanas y Cinta el bloque sobresale por el lado de la pantalla, asi solo se redondea el de dentro.
 pub fn caja(modo: u8, alto: i32, s: f64, arriba: bool) -> Caja {
+    use crate::barra::{ARCO, CAPSULA, CINTA, CRISTAL, PESTANAS, PILDORAS};
     let px = |v: f64| (v * s).round() as i32;
     let (y0, y1, d) = (px(AIRE), alto - px(AIRE), px(2.0 * RADIO));
     let (y0, y1, d) = match (modo, arriba) {
-        (crate::barra::PILDORAS, _) => (y0, y1, y1 - y0),
-        (crate::barra::PESTANAS, true) => (-d, y1, d),
-        (crate::barra::PESTANAS, false) => (y0, alto + d, d),
+        (PILDORAS | CAPSULA, _) => (y0, y1, y1 - y0),
+        (PESTANAS, true) => (-d, y1, d),
+        (PESTANAS, false) => (y0, alto + d, d),
+        (CINTA, true) => {
+            let d2 = px(28.0);
+            (-d2, y1, d2)
+        }
+        (CINTA, false) => {
+            let d2 = px(28.0);
+            (y0, alto + d2, d2)
+        }
+        (CRISTAL, _) => (y0, y1, px(24.0)),
+        (ARCO, _) => (px(3.0), alto - px(3.0), px(28.0)),
         _ => (y0, y1, d),
     };
     Caja { y0, y1, radio: d as f64 / 2.0 }
@@ -353,12 +364,17 @@ mod pruebas {
         assert_eq!(caja(ISLAS, 48, 1.0, true), Caja { y0: 2, y1: 46, radio: 10.0 });
         assert_eq!(caja(FLOTANTE, 60, 1.25, false), Caja { y0: 3, y1: 57, radio: 12.5 });
         assert_eq!(caja(PILDORAS, 48, 1.0, true), Caja { y0: 2, y1: 46, radio: 22.0 }); // semicirculo completo
+        assert_eq!(caja(CAPSULA, 48, 1.0, true), Caja { y0: 2, y1: 46, radio: 22.0 });
+        assert_eq!(caja(CRISTAL, 48, 1.0, true), Caja { y0: 2, y1: 46, radio: 12.0 });
+        assert_eq!(caja(ARCO, 48, 1.0, true), Caja { y0: 3, y1: 45, radio: 14.0 });
         for arriba in [true, false] {
             // Pegada a la pantalla por su lado y con aire por el otro.
-            let Caja { y0, y1, radio } = caja(PESTANAS, 48, 1.0, arriba);
-            let radio = radio as i32;
-            assert_eq!((y0 + radio <= 0, y1 - radio >= 48), (arriba, !arriba));
-            assert_eq!(if arriba { 48 - y1 } else { y0 }, 2);
+            for estilo in [PESTANAS, CINTA] {
+                let Caja { y0, y1, radio } = caja(estilo, 48, 1.0, arriba);
+                let radio = radio as i32;
+                assert_eq!((y0 + radio <= 0, y1 - radio >= 48), (arriba, !arriba));
+                assert_eq!(if arriba { 48 - y1 } else { y0 }, 2);
+            }
         }
     }
 

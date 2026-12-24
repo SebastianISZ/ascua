@@ -5,7 +5,7 @@
 
 use crate::win::*;
 use std::ptr::null_mut;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 
 /// Cada cuanto se mira la barra: con el raton en ella (se iluminan los botones) y en reposo (el reloj, un aviso).
@@ -36,7 +36,9 @@ struct Capa {
 
 pub struct Nitidez {
     hwnd: HWND,
-    tx: Sender<Pedido>,
+    tx: SyncSender<()>,
+    /// Ultimo pedido pendiente: si el hilo trabajador se retrasa, se sobrescribe en vez de crecer una cola sin limite.
+    ultimo: Arc<Mutex<Option<Pedido>>>,
     capa: Arc<Mutex<Option<Capa>>>,
     visible: bool,
     /// Donde esta la imagen que ya tiene la ventana.
@@ -51,16 +53,15 @@ impl Nitidez {
     pub unsafe fn nueva(clase: &[u16], hinst: HANDLE, principal: HWND, msg: u32) -> Nitidez {
         let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST;
         let hwnd = CreateWindowExW(ex, clase.as_ptr(), w("Ascua - Iconos").as_ptr(), WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), hinst, null_mut());
-        let (tx, rx) = channel::<Pedido>();
+        let (tx, rx) = sync_channel::<()>(1);
+        let ultimo: Arc<Mutex<Option<Pedido>>> = Arc::default();
         let capa: Arc<Mutex<Option<Capa>>> = Arc::default();
-        let (salida, avisar) = (capa.clone(), principal as usize);
+        let (pendiente, salida, avisar) = (ultimo.clone(), capa.clone(), principal as usize);
         let _ = std::thread::Builder::new().name("iconos".into()).stack_size(256 * 1024).spawn(move || unsafe {
             let mut foto: Option<Foto> = None;
             let mut antes: (Option<Pedido>, Vec<u32>) = (None, Vec::new());
-            while let Ok(mut p) = rx.recv() {
-                while let Ok(otro) = rx.try_recv() {
-                    p = otro; // varias peticiones juntas: basta con la ultima
-                }
+            while rx.recv().is_ok() {
+                let Some(p) = pendiente.lock().ok().and_then(|mut q| q.take()) else { continue };
                 let (ancho, alto) = (p.sitio.2 - p.sitio.0, p.sitio.3 - p.sitio.1);
                 if foto.as_ref().map_or(true, |f| (f.ancho, f.alto) != (ancho, alto)) {
                     foto = Foto::nueva(ancho, alto);
@@ -85,7 +86,7 @@ impl Nitidez {
                 PostMessageW(avisar as HWND, msg, 0, 0);
             }
         });
-        Nitidez { hwnd, tx, capa, visible: false, puesta: None, ritmo: 0, vivo_hasta: 0, ronda: 0 }
+        Nitidez { hwnd, tx, ultimo, capa, visible: false, puesta: None, ritmo: 0, vivo_hasta: 0, ronda: 0 }
     }
 
     /// Algo se mueve en la barra: durante un momento se mira a menudo.
@@ -108,7 +109,10 @@ impl Nitidez {
         if GetCursorPos(&mut c) != 0 && c.x >= s.0 && c.x < s.2 && c.y >= s.1 && c.y < s.3 {
             self.animar();
         }
-        let _ = self.tx.send(p);
+        if let Ok(mut q) = self.ultimo.lock() {
+            *q = Some(p);
+        }
+        let _ = self.tx.try_send(());
         if GetTickCount64() < self.vivo_hasta { VIVO_MS } else { REPOSO_MS }
     }
 
@@ -148,6 +152,10 @@ impl Nitidez {
         }
         let (ancho, alto) = (c.sitio.2 - c.sitio.0, c.sitio.3 - c.sitio.1);
         let Some(f) = Foto::nueva(ancho, alto) else { return self.ocultar() };
+        let esperado = (ancho as usize).checked_mul(alto as usize);
+        if esperado != Some(c.px.len()) {
+            return self.ocultar();
+        }
         std::slice::from_raw_parts_mut(f.bits, c.px.len()).copy_from_slice(&c.px);
         let (mut pos, mut tam, mut origen) = (POINT { x: c.sitio.0, y: c.sitio.1 }, SIZE { cx: ancho, cy: alto }, POINT { x: 0, y: 0 });
         let mut mezcla = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA };

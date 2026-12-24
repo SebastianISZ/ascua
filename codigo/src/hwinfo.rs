@@ -99,6 +99,9 @@ pub fn interpretar(m: &[u8]) -> Result<Vec<Lectura>, &'static str> {
     Ok(v)
 }
 
+/// Tope propio de lectura para no copiar regiones desmesuradas si otro proceso manipula el mapeo.
+const MAX_REGION: usize = 4 * 1024 * 1024;
+
 /// Bytes que ocupan de verdad las secciones. HWiNFO reserva unos 17 MB de memoria compartida y usa poco mas de 100 KB:
 /// copiar la region entera en cada lectura era desperdicio.
 fn largo_usado(cab: &[u8], region: usize) -> Option<usize> {
@@ -110,7 +113,7 @@ fn largo_usado(cab: &[u8], region: usize) -> Option<usize> {
         tam.checked_mul(n)?.checked_add(off)
     };
     let total = fin(0x14, 0x18, 0x1C)?.max(fin(0x20, 0x24, 0x28)?).max(CABECERA + 4);
-    (total <= region).then_some(total)
+    (total <= region && total <= MAX_REGION).then_some(total)
 }
 
 /// HWiNFO anota la hora de la ultima actualizacion (segundos Unix). Si se detiene (cierre, o el limite de 12 horas

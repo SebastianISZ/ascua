@@ -153,7 +153,7 @@ pub(crate) fn para_url(t: &str) -> String {
 
 /// None: sin conexion o respuesta que no sirve. Some(None): el servicio no conoce esa ciudad.
 pub fn buscar(ciudad: &str, idioma: &str) -> Option<Option<Ciudad>> {
-    let j = unsafe { pedir("geocoding-api.open-meteo.com", &format!("/v1/search?name={}&count=1&format=json&language={idioma}", para_url(ciudad))) }?;
+    let j = unsafe { pedir("geocoding-api.open-meteo.com", &format!("/v1/search?name={}&count=1&format=json&language={}", para_url(ciudad), para_url(idioma))) }?;
     Some(leer_ciudad(&j))
 }
 

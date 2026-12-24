@@ -68,9 +68,12 @@ pub fn leer() -> Lectura {
     }
 }
 
-/// Lado que publica. Vive lo que el proceso: Windows libera el mapeo al salir.
+/// Lado que publica: guarda el handle y la vista y los libera en `Drop`.
 #[allow(dead_code)] // solo lo usa ascua-placa
-pub struct Escritor(*mut Canal);
+pub struct Escritor {
+    ptr: *mut Canal,
+    handle: *mut c_void,
+}
 
 #[allow(dead_code)]
 impl Escritor {
@@ -78,14 +81,19 @@ impl Escritor {
     pub fn crear() -> Option<Escritor> {
         unsafe {
             let h = CreateFileMappingW(-1, std::ptr::null(), 0x04, 0, TAM as u32, nombre().as_ptr()); // PAGE_READWRITE
-            if h.is_null() || GetLastError() == 183 {
+            if h.is_null() {
+                return None;
+            }
+            if GetLastError() == 183 {
+                CloseHandle(h);
                 return None;
             }
             let p = MapViewOfFile(h, 0x0002, 0, 0, TAM); // FILE_MAP_WRITE
             if p.is_null() {
+                CloseHandle(h);
                 None
             } else {
-                Some(Escritor(p as *mut Canal))
+                Some(Escritor { ptr: p as *mut Canal, handle: h })
             }
         }
     }
@@ -93,7 +101,20 @@ impl Escritor {
     pub fn publicar(&self, temp: f64, rpm: f64) {
         unsafe {
             let c = Canal { magic: MAGIC, temp_decimas: (temp * 10.0).round() as u32, rpm: rpm as u32, _reserva: 0, tic: GetTickCount64() };
-            std::ptr::write_volatile(self.0, c);
+            std::ptr::write_volatile(self.ptr, c);
+        }
+    }
+}
+
+impl Drop for Escritor {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.ptr.is_null() {
+                UnmapViewOfFile(self.ptr as *const c_void);
+            }
+            if !self.handle.is_null() {
+                CloseHandle(self.handle);
+            }
         }
     }
 }

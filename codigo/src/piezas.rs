@@ -12,22 +12,31 @@ pub fn barra_gruesa(l: &mut Lienzo, (x, y, w, h, r): (f64, f64, f64, f64, f64), 
     l.velo(x, y, w, h, r, CARBON_FIJO, (if oscuro() { 0.22 } else { 0.07 }, 0.0)); // hundida
     if mudo {
         l.rrect(x, y, w, h, r, MUDO(), 0.16);
+        l.filo(x, y, w, h, r);
         return dentro(l, TEXTO(), MUDO());
     }
     dentro(l, TEXTO(), SEC());
+    if v <= 0.0 {
+        return l.filo(x, y, w, h, r);
+    }
     let corte = x + w * v;
-    let vacia = l.copiar(corte, y, x + w - corte, h);
-    l.rrect_deg(x, y, w, h, r, mezcla(ACENTO(), BLANCO, 0.12), mezcla(ACENTO(), ACENTO_2(), 0.45), 1.0);
+    let vacia = (v < 1.0).then(|| l.copiar(corte, y, x + w - corte, h));
+    l.rrect_deg(x, y, w, h, r, mezcla(ACENTO(), BLANCO, 0.16), mezcla(ACENTO(), ACENTO_2(), 0.45), 1.0);
+    if v < 1.0 && corte > x + 2.0 {
+        l.rrect(corte - 1.5, y + 1.0, 1.5, (h - 2.0).max(0.0), 0.75, BLANCO, if oscuro() { 0.28 } else { 0.42 }); // brillo fino en el borde del nivel
+    }
     l.filo(x, y, w, h, r);
     if encima {
         l.rrect(x, y, w, h, r, 0xFF_FFFF, 0.14);
     }
     dentro(l, CARBON_FIJO, CARBON_FIJO);
     if v > 0.08 {
-        let a = (h * 0.42).min(20.0);
-        l.rrect(corte - 8.0, y + (h - a) / 2.0, 3.0, a, 1.5, CARBON_FIJO, 0.45); // por aqui se arrastra
+        let a = (h * 0.44).min(20.0);
+        l.rrect(corte - 8.5, y + (h - a) / 2.0, 3.0, a, 1.5, CARBON_FIJO, 0.52); // por aqui se arrastra
     }
-    l.pegar(&vacia, corte, y, x + w - corte, h);
+    if let Some(vacia) = vacia {
+        l.pegar(&vacia, corte, y, x + w - corte, h);
+    }
 }
 
 /// Color medio de una caratula, para tenir con el su tarjeta.

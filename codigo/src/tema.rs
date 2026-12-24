@@ -91,6 +91,11 @@ pub fn barra_oscura() -> bool {
     OSC_BARRA.load(Ordering::Relaxed)
 }
 
+/// true si un color RGB (0..255) tiene luminancia relativa oscura (< 0.5).
+pub fn es_color_oscuro((r, g, b): (u32, u32, u32)) -> bool {
+    (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) / 255.0 < 0.5
+}
+
 /// Obliga a releer el tono en la proxima llamada a `refrescar` (tras cambiarlo en la ventana de gestion).
 pub fn releer() {
     PROXIMA.store(0, Ordering::Relaxed);

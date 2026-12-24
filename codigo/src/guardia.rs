@@ -49,7 +49,7 @@ impl Guardia {
             let retirar = self.ajustar_con(falta, GetTickCount64(), viva, || {
                 ResetEvent(fin);
                 let yo = std::env::current_exe().ok()?;
-                Command::new(yo).args([LANZAR, &pid.to_string()]).spawn().ok().and_then(|mut c| c.wait().ok()).map(|_| ())
+                Command::new(yo).args([LANZAR, &pid.to_string()]).spawn().ok().map(|_| ())
             });
             if retirar {
                 SetEvent(fin);

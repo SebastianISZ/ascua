@@ -716,6 +716,7 @@ api! { "winhttp.dll";
 
 api! { "ole32.dll";
     fn OleInitialize(res: *mut c_void) -> i32;
+    fn OleUninitialize() -> ();
     fn RegisterDragDrop(h: HWND, destino: *mut c_void) -> i32;
     fn RevokeDragDrop(h: HWND) -> i32;
     fn CoInitializeEx(res: *mut c_void, modo: u32) -> i32;

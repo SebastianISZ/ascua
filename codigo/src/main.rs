@@ -109,6 +109,12 @@ const RELOJ_SONIDO: usize = 6;
 const SONIDO_MS: u32 = 60;
 /// Barra transparente: cada cuanto se miran sus iconos para dejarlos nitidos.
 const RELOJ_ICONOS: usize = 7;
+/// Sondeo rapido mientras Windows termina de mover la barra de lado.
+const RELOJ_MUDANZA: usize = 8;
+const MUDANZA_PASO_MS: u32 = 120;
+const MUDANZA_TOPE_MS: u64 = 2500;
+const MUDANZA_RAFAGA: u8 = 8;
+const MUDANZA_RAFAGA_MS: u32 = 150;
 
 struct Estado {
     lector: datos::Lector,
@@ -132,12 +138,16 @@ struct Estado {
     sonido_en_bandeja: bool,
     /// Lo que muestra ahora el icono del mezclador: barras y texto.
     sonido: Option<(bandeja::Nivel, String)>,
+    /// Oscuridad efectiva de la barra usada al crear `icono_sonido`.
+    sonido_oscuro: Option<bool>,
     volumen: Option<volumen::Vigia>,
     /// Quien usa el microfono; el icono y la isla lo cuentan.
     micro: Option<microfono::Vigia>,
     icono_micro: HANDLE,
     /// Lo que muestra ahora el icono del microfono; None: no esta puesto.
     voz: Option<(bandeja::Voz, String)>,
+    /// Oscuridad efectiva de la barra usada al crear `icono_micro`.
+    micro_oscuro: Option<bool>,
     /// Icono sobre el que se escucha la rueda del raton, y su zona.
     rueda: Option<(u32, RECT)>,
     isla: Option<isla::Isla>,
@@ -158,8 +168,10 @@ struct Estado {
     iconos_ms: u64,
     /// Lado de la pantalla donde esta la barra de tareas: al cambiar se rehace todo lo puesto sobre ella.
     lado: u8,
-    /// Hasta entonces se esta moviendo de lado: no se toca.
+    /// Hasta entonces se esta moviendo de lado: no se recorta ni se fuerza la forma vieja.
     mudanza: u64,
+    /// Lado pedido desde Ascua mientras dura el traslado (None si el cambio vino de Windows).
+    destino_lado: Option<u8>,
     /// Los bloques en que esta partida la barra ahora (vacio: entera).
     bloques: Vec<(i32, i32)>,
     gancho: HANDLE,
@@ -411,11 +423,15 @@ unsafe fn mover_cortina(e: &mut Estado) -> bool {
 /// Windows avisa de que cambio la ventana activa: Inicio y los paneles de la barra la hacen asomar. Con la barra fija, la
 /// ventana que llega no se queda con el titulo detras de ella.
 unsafe extern "system" fn ventana_activa(_: HANDLE, _: u32, h: HWND, _: i32, _: i32, _: u32, _: u32) {
-    if let Some(e) = estado().filter(|e| e.oculta.is_some()) {
-        if ocultar::abre_la_barra(h) {
+    let es_inicio = ocultar::abre_la_barra(h);
+    if let Some(e) = estado().filter(|e| e.oculta.is_some() || es_inicio) {
+        if es_inicio && e.oculta.is_some() {
             asomar(e);
         }
-        colocar_barra(e); // al entrar o salir de pantalla completa no se espera al tic
+        colocar_barra(e); // actualiza COPIA y recorte antes de aplicar el efecto: sin parpadeo al abrir Inicio
+        if es_inicio && GetTickCount64() >= e.mudanza {
+            barra::aplicar(e.modo());
+        }
     } else {
         recorte::rescatar(h);
         if let Some(e) = estado() {
@@ -492,14 +508,14 @@ unsafe fn formar_barra(e: &mut Estado) {
     let modo = e.modo();
     let bloques = match e.islas.as_mut() {
         Some(i) => i.bloques(h, &r, e.esc, modo, guardada),
-        None if modo == barra::FLOTANTE => islas::entera(&r, e.esc),
+        None if barra::continua(modo) => islas::entera_modo(&r, e.esc, modo),
         None => Vec::new(),
     };
     recorte::aplicar(h, &r, modo, &bloques, e.esc, asoma);
     e.bloques.clone_from(&bloques);
     if let Some(f) = e.filo.as_mut() {
         let caja = recorte::caja(modo, recorte::medidas(&r).1, e.esc, recorte::arriba(&r));
-        let subio = f.poner(h, &r, filo::Trazo { caja, bloques, grosor: recorte::grosor(e.esc), nivel: e.cfg.traslucida, tinte: tema::color_barra(), oscura: tema::barra_oscura() }, asoma);
+        let subio = f.poner(h, &r, filo::Trazo { caja, bloques, grosor: recorte::grosor(e.esc), nivel: e.cfg.traslucida, tinte: tema::color_barra(), oscura: barra::efectiva_oscura(modo, e.cfg.traslucida), estilo: modo, acento: tema::ACENTO() }, asoma);
         if let Some(n) = e.iconos.as_ref().filter(|_| subio) {
             n.encima(h);
         }
@@ -597,45 +613,101 @@ unsafe fn atender_isla(p: isla::Pide) {
     }
 }
 
+/// true si el traslado de la barra ya termino (llego al lado pedido o vencio el tope de seguridad).
+fn mudanza_lista(actual: Option<u8>, lado_previo: u8, destino: Option<u8>, ahora: u64, tope: u64) -> bool {
+    if ahora >= tope {
+        return true;
+    }
+    match (actual, destino) {
+        (Some(l), Some(d)) => l == d,
+        (Some(l), None) => l != lado_previo,
+        (None, _) => false,
+    }
+}
+
+/// Restaura y reaplica de golpe el estilo, el recorte, los iconos y el ocultamiento tras cambiar la barra de lado.
+unsafe fn aplicar_tras_mudanza(e: &mut Estado, nuevo_lado: u8) {
+    KillTimer(e.hwnd, RELOJ_MUDANZA);
+    e.lado = nuevo_lado;
+    e.mudanza = 0;
+    e.destino_lado = None;
+    e.bloques.clear();
+    if let Some(i) = e.islas.as_mut() {
+        i.invalidar();
+    }
+    // Se suelta solo `oculta` porque su zona de borde apunta al lado anterior; `ajustar_islas` la crea en el nuevo.
+    for r in RELOJ_BORDE..=RELOJ_CORTINA {
+        KillTimer(e.hwnd, r);
+    }
+    e.oculta = None;
+    ajustar_islas(e);
+    reaplicar_barra(e);
+    if e.islas.is_some() {
+        // Leer varias veces seguidas mientras Windows termina de recolocar los botones en el lado nuevo.
+        e.rafaga = MUDANZA_RAFAGA;
+        SetTimer(e.hwnd, RELOJ_ISLAS, MUDANZA_RAFAGA_MS, null_mut());
+    }
+    colocar_panel(e);
+    refrescar_gui(e);
+}
+
 /// Lleva la barra a otro lado de la pantalla. Antes se le devuelve su forma: con el recorte de una barra horizontal, la
-/// vertical saldria cortada.
+/// vertical saldria cortada. No se destruyen `islas`, `filo` ni `iconos`: se reutilizan al llegar para reaplicar al instante.
 unsafe fn mover_barra(e: &mut Estado, lado: u8) {
-    if recorte::lado() == Some(lado) {
+    if recorte::lado() == Some(lado) && e.destino_lado.is_none() {
         return;
     }
-    e.mudanza = GetTickCount64() + 2500;
+    e.destino_lado = Some(lado);
+    e.mudanza = GetTickCount64() + MUDANZA_TOPE_MS;
     if let Some(f) = e.filo.as_mut() {
         f.ocultar();
     }
     cuidar_iconos(e, None);
+    KillTimer(e.hwnd, RELOJ_ISLAS);
+    e.rafaga = 0;
+    for r in RELOJ_BORDE..=RELOJ_CORTINA {
+        KillTimer(e.hwnd, r);
+    }
     e.oculta = None;
     e.bloques.clear();
+    if let Some(i) = e.islas.as_mut() {
+        i.invalidar();
+    }
     recorte::restaurar();
-    barra::restaurar();
+    barra::opacidad(0, false);
+    SetTimer(e.hwnd, RELOJ_MUDANZA, MUDANZA_PASO_MS, null_mut());
     posicion::poner(lado);
 }
 
-/// La barra cambio de lado, desde Ascua o desde Windows: lo puesto para el lado anterior no vale. Se quita todo, se
-/// deja que Windows termine de moverla y se vuelve a poner; el Mirador se aparta.
+/// La barra cambio de lado, desde Ascua o desde Windows: en cuanto se asienta en el lado nuevo, se reaplica el estilo
+/// sin tirar los hilos ni perder la configuracion.
 unsafe fn cambiar_de_lado(e: &mut Estado) {
+    if e.mudanza > 0 && GetTickCount64() < e.mudanza {
+        return; // lo lleva RELOJ_MUDANZA mas rapido que el tic normal
+    }
     let Some(l) = recorte::lado().filter(|l| *l != e.lado) else { return };
-    e.lado = l;
-    if let Some(f) = e.filo.as_mut() {
-        f.ocultar();
-    }
-    cuidar_iconos(e, None);
-    if e.islas.take().is_some() {
-        DeregisterShellHookWindow(e.hwnd);
+    if recorte::barra().is_some() {
+        aplicar_tras_mudanza(e, l);
+    } else {
+        if let Some(f) = e.filo.as_mut() {
+            f.ocultar();
+        }
+        cuidar_iconos(e, None);
         KillTimer(e.hwnd, RELOJ_ISLAS);
+        e.rafaga = 0;
+        for r in RELOJ_BORDE..=RELOJ_CORTINA {
+            KillTimer(e.hwnd, r);
+        }
+        e.oculta = None;
+        e.bloques.clear();
+        if let Some(i) = e.islas.as_mut() {
+            i.invalidar();
+        }
+        recorte::restaurar();
+        e.destino_lado = None;
+        e.mudanza = GetTickCount64() + MUDANZA_TOPE_MS;
+        SetTimer(e.hwnd, RELOJ_MUDANZA, MUDANZA_PASO_MS, null_mut());
     }
-    (e.filo, e.iconos, e.oculta) = (None, None, None);
-    e.bloques.clear();
-    recorte::restaurar();
-    e.mudanza = GetTickCount64() + 1200;
-    // Windows tarda en recolocar los botones: se vuelven a leer unas cuantas veces.
-    e.rafaga = RAFAGA * 2;
-    SetTimer(e.hwnd, RELOJ_ISLAS, RAFAGA_MS * 4, null_mut());
-    colocar_panel(e);
 }
 
 /// La lista de iconos del escritorio, si se ven. Con un fondo animado cuelga de una ventana WorkerW.
@@ -1041,14 +1113,16 @@ unsafe fn mostrar_volumen(e: &mut Estado) {
         }
         None => (bandeja::Nivel::Barras(0), idioma::t("Mezclador de sonido").to_string()),
     };
+    let osc = barra::efectiva_oscura(e.modo(), e.cfg.traslucida);
     let nuevo = Some((nivel, texto));
-    if !e.cfg.mezclador || (e.sonido_en_bandeja && e.sonido == nuevo) {
+    if !e.cfg.mezclador || (e.sonido_en_bandeja && e.sonido == nuevo && e.sonido_oscuro == Some(osc)) {
         return;
     }
-    if !e.sonido_en_bandeja || e.sonido.as_ref().map(|s| s.0) != Some(nivel) {
+    if !e.sonido_en_bandeja || e.sonido.as_ref().map(|s| s.0) != Some(nivel) || e.sonido_oscuro != Some(osc) {
         let viejo = e.icono_sonido;
-        e.icono_sonido = bandeja::crear_icono_sonido(GetSystemMetrics(SM_CXSMICON).clamp(16, 64), tema::barra_oscura(), nivel);
+        e.icono_sonido = bandeja::crear_icono_sonido(GetSystemMetrics(SM_CXSMICON).clamp(16, 64), osc, nivel);
         DestroyIcon(viejo);
+        e.sonido_oscuro = Some(osc);
     }
     e.sonido = nuevo;
     let texto = e.sonido.as_ref().map_or("", |s| &s.1);
@@ -1078,14 +1152,16 @@ unsafe fn ajustar_micro(e: &mut Estado) {
 unsafe fn mostrar_micro(e: &mut Estado) {
     let Some(uso) = e.micro.as_ref().filter(|_| e.cfg.microfono).map(|m| m.uso()) else { return };
     let voz = if uso.mudo { bandeja::Voz::Muda } else if uso.apps.is_empty() { bandeja::Voz::Libre } else { bandeja::Voz::EnUso };
+    let osc = barra::efectiva_oscura(e.modo(), e.cfg.traslucida);
     let nuevo = (voz, format!("{}: {}\n{}", idioma::t("Micrófono"), uso.texto(), idioma::t("Clic: gestionar\nClic central: silenciar")));
-    if e.voz.as_ref() == Some(&nuevo) {
+    if e.voz.as_ref() == Some(&nuevo) && e.micro_oscuro == Some(osc) {
         return;
     }
     let viejo = e.icono_micro;
-    if viejo.is_null() || e.voz.as_ref().map(|v| v.0) != Some(voz) {
-        e.icono_micro = bandeja::crear_icono_micro(GetSystemMetrics(SM_CXSMICON).clamp(16, 64), tema::barra_oscura(), voz);
+    if viejo.is_null() || e.voz.as_ref().map(|v| v.0) != Some(voz) || e.micro_oscuro != Some(osc) {
+        e.icono_micro = bandeja::crear_icono_micro(GetSystemMetrics(SM_CXSMICON).clamp(16, 64), osc, voz);
         DestroyIcon(viejo);
+        e.micro_oscuro = Some(osc);
     }
     // Si el Explorador no lo acepta se vuelve a intentar en el tic siguiente.
     e.voz = bandeja::anadir(e.hwnd, bandeja::MICRO, e.icono_micro, &nuevo.1).then_some(nuevo);
@@ -1507,6 +1583,7 @@ unsafe fn aplicar(a: Accion) {
         }
         Accion::Cerrar => {
             if let Some(e) = estado() {
+                e.confirmar = None;
                 if let Some(v) = e.gestion.as_ref() {
                     ShowWindow(v.hwnd, SW_HIDE);
                 }
@@ -1699,6 +1776,22 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         MSG_ICONOS => {
             if let Some((n, (h, _))) = estado().and_then(|e| e.iconos.as_mut()).filter(|n| n.ritmo > 0).zip(recorte::barra()) {
                 n.presentar(h);
+            }
+            0
+        }
+        WM_TIMER if wp == RELOJ_MUDANZA => {
+            if let Some(e) = estado() {
+                if e.mudanza == 0 {
+                    KillTimer(h, RELOJ_MUDANZA);
+                    return 0;
+                }
+                let ahora = GetTickCount64();
+                let actual = recorte::lado();
+                let lista = mudanza_lista(actual, e.lado, e.destino_lado, ahora, e.mudanza);
+                if lista && (recorte::barra().is_some() || ahora >= e.mudanza) {
+                    let nuevo = actual.unwrap_or(e.lado);
+                    aplicar_tras_mudanza(e, nuevo);
+                }
             }
             0
         }
@@ -2078,6 +2171,7 @@ unsafe extern "system" fn proc_gui(h: HWND, m: u32, wp: usize, lp: isize) -> isi
                     } else if es_flyout {
                         ocultar_flyout(e);
                     } else {
+                        e.confirmar = None;
                         ShowWindow(h, SW_HIDE);
                     }
                 }
@@ -2282,6 +2376,8 @@ fn main() {
             en_bandeja: bandeja::anadir(hwnd, bandeja::ASCUA, icono, "Ascua"),
             icono_sonido: null_mut(),
             sonido_en_bandeja: false,
+            sonido_oscuro: None,
+            micro_oscuro: None,
             sonido: None,
             volumen: None,
             micro: None,
@@ -2303,6 +2399,7 @@ fn main() {
             iconos_ms: 0,
             lado: recorte::lado().unwrap_or(posicion::ABAJO),
             mudanza: 0,
+            destino_lado: None,
             bloques: Vec::new(),
             // EVENT_SYSTEM_FOREGROUND, fuera de contexto (sin inyectar) y sin los avisos de Ascua.
             gancho: SetWinEventHook(3, 3, null_mut(), Some(ventana_activa), 0, 0, 2),
@@ -2417,5 +2514,19 @@ mod pruebas {
                 p.render(&m, &ui::Vista { hora: "10:00", fecha: "x", activo: "x", cpu_nombre: "x", ..Default::default() });
             });
         }
+    }
+
+    #[test]
+    fn el_traslado_de_barra_detecta_llegada_y_tope() {
+        // Pedido desde Ascua: espera hasta llegar al lado destino o vencer el tope de seguridad.
+        assert!(!mudanza_lista(Some(posicion::ARRIBA), posicion::ARRIBA, Some(posicion::DERECHA), 100, 2600));
+        assert!(mudanza_lista(Some(posicion::DERECHA), posicion::ARRIBA, Some(posicion::DERECHA), 340, 2600));
+        // Cambio iniciado por Windows (sin destino): listo en cuanto el lado difiere del previo.
+        assert!(!mudanza_lista(Some(posicion::ARRIBA), posicion::ARRIBA, None, 100, 2600));
+        assert!(mudanza_lista(Some(posicion::IZQUIERDA), posicion::ARRIBA, None, 220, 2600));
+        // Si Windows no responde o falla el traslado, al vencer el tope se reaplica el estilo igualmente.
+        assert!(!mudanza_lista(None, posicion::ARRIBA, Some(posicion::DERECHA), 1000, 2600));
+        assert!(mudanza_lista(None, posicion::ARRIBA, Some(posicion::DERECHA), 2600, 2600));
+        assert!(mudanza_lista(Some(posicion::ARRIBA), posicion::ARRIBA, Some(posicion::DERECHA), 2700, 2600));
     }
 }

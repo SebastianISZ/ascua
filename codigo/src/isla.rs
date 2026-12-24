@@ -552,6 +552,7 @@ impl Isla {
         KillTimer(self.hwnd, R_ABRIR);
         if !self.abierta {
             self.abierta = true;
+            self.res = None; // limpia el centinela `VerMas` usado mientras la isla estaba cerrada
             self.pasajero = None;
             let hoy = agenda::fecha_de(agenda::ahora().div_euclid(DIA));
             self.mes = (hoy.0, hoy.1);
@@ -845,7 +846,7 @@ impl Isla {
             self.l = Lienzo::nuevo(ALTO as i32, ALTO as i32, self.esc); // para medir los textos
         }
         let a = self.destino();
-        let clave = if self.abierta { self.clave_abierta() } else { format!("{:?}{:?}{a:?}{}{}", self.pasajero.as_ref().map(|p| (&p.texto, p.icono, p.volumen)), self.resumen(), FONDO(), ACENTO()) };
+        let clave = if self.abierta { self.clave_abierta() } else { format!("{:?}{:?}{a:?}{}{}{}", self.pasajero.as_ref().map(|p| (&p.texto, p.icono, p.volumen)), self.resumen(), FONDO(), ACENTO(), crate::idioma::actual()) };
         let antes = std::mem::replace(&mut self.res_visto, self.res);
         if clave == self.clave {
             if self.abierta && antes != self.res {
@@ -869,7 +870,7 @@ impl Isla {
     }
 
     fn clave_abierta(&self) -> String {
-        let comun = format!("{}{}{:?}{}{}", self.pagina, self.pin, self.foco, FONDO(), ACENTO());
+        let comun = format!("{}{}{:?}{}{}{}", self.pagina, self.pin, self.foco, FONDO(), ACENTO(), crate::idioma::actual());
         let suyo = match self.pagina {
             P_CONTROLES => format!("{:?}{:?}{:?}{}{:?}", self.rueda.map(|r| r.0), self.sonido.as_ref().map(|s| (s.vol, s.mudo, s.hay())), self.uso, self.nivel, self.pista().map(|p| (p.titulo.clone(), p.artista.clone(), p.suena, p.va(unsafe { GetTickCount64() }) / 1000, p.caratula.is_some()))),
             P_MICRO => format!("{:?}{}", self.micro.as_ref().map(|m| (m.mudo, m.dispositivo.clone(), m.canales.iter().map(|c| (c.nombre.clone(), c.mudo)).collect::<Vec<_>>())), self.nivel),
@@ -896,8 +897,10 @@ impl Isla {
             l.pegar(&self.contenido, 0.0, 0.0, ABIERTA.0, ABIERTA.1);
             l.recortar(Some(t));
             l.fondo(FONDO());
+            l.brillo(ABIERTA.0 - 50.0, -10.0, 190.0, ACENTO_2(), if oscuro() { 0.08 } else { 0.06 });
             let mut p = Pluma { l: &mut l, z: Vec::new(), res: self.res, foco: self.foco };
             self.pagina_actual(&mut p);
+            p.l.filo(0.0, 0.0, ABIERTA.0, ABIERTA.1, 24.0);
             self.zonas = p.z;
             l.recortar(None);
             self.contenido = l.copiar(0.0, 0.0, ABIERTA.0, ABIERTA.1);
@@ -915,11 +918,17 @@ impl Isla {
         }
         let Some(mut l) = self.l.take() else { return };
         l.limpiar(FONDO());
+        if self.abierta {
+            l.brillo(w - 50.0, -10.0, 190.0, ACENTO_2(), if oscuro() { 0.08 } else { 0.06 });
+        }
         let mut p = Pluma { l: &mut l, z: Vec::new(), res: self.res, foco: self.foco };
         if self.abierta {
             self.pagina_actual(&mut p);
         } else {
             self.pequena(&mut p, ((w - self.a.0) / 2.0, if self.sitio.abajo { h - self.a.1 } else { 0.0 }));
+        }
+        if self.abierta {
+            p.l.filo(0.0, 0.0, w, h, 24.0);
         }
         self.zonas = p.z;
         self.contenido = l.copiar(0.0, 0.0, w, h);
@@ -944,6 +953,7 @@ impl Isla {
             return;
         }
         let (hora, extra, voz) = self.resumen();
+        p.l.borde(x + 0.5, y + 0.5, self.a.0 - 1.0, self.a.1 - 1.0, (self.a.1 - 1.0) / 2.0, if voz > 0 { color_de(voz) } else { ACENTO() }, if voz > 0 { 0.70 } else { 0.38 });
         p.l.texto(x + 14.0, y + 7.0, &hora, F_SEMI13, TEXTO(), false);
         let mut cx = x + 14.0 + p.l.medir(&hora, F_SEMI13);
         if let Some((icono, texto)) = extra {
