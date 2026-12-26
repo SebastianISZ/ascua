@@ -617,6 +617,7 @@ api! { "user32.dll";
     fn PrintWindow(h: HWND, dc: HDC, que: u32) -> BOOL;
     fn GetAsyncKeyState(tecla: i32) -> i16;
     fn GetWindowThreadProcessId(h: HWND, pid: *mut u32) -> u32;
+    fn GetKeyboardLayout(hilo: u32) -> isize;
     fn OpenClipboard(h: HWND) -> BOOL;
     fn CloseClipboard() -> BOOL;
     fn GetClipboardData(formato: u32) -> HANDLE;

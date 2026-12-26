@@ -67,10 +67,14 @@ unsafe fn leer_nombre(ruta: &str) -> Option<String> {
     (!t.trim().is_empty()).then_some(t)
 }
 
-/// Icono de `lado` x `lado` pixeles, ARGB premultiplicado.
+/// Icono de `lado` x `lado` pixeles, ARGB premultiplicado. Se recuerda en una cache acotada para no leer del disco al abrir el mezclador.
 pub unsafe fn icono(ruta: &str, lado: i32) -> Option<Vec<u32>> {
     if ruta.is_empty() || !(1..=512).contains(&lado) {
         return None;
+    }
+    static ICONOS: std::sync::Mutex<Vec<((String, i32), Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
+    if let Some((_, px)) = ICONOS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|((r, l), _)| *l == lado && r == ruta) {
+        return Some(px.clone());
     }
     let e = elemento(ruta, &IID_IMAGEN)?;
     let mut bmp: HGDIOBJ = null_mut();
@@ -98,6 +102,13 @@ pub unsafe fn icono(ruta: &str, lado: i32) -> Option<Vec<u32>> {
     }
     DeleteDC(dc);
     DeleteObject(bmp);
+    if let Some(ref px) = v {
+        let mut ya = ICONOS.lock().unwrap_or_else(|e| e.into_inner());
+        if ya.len() >= 32 {
+            ya.remove(0);
+        }
+        ya.push(((ruta.to_string(), lado), px.clone()));
+    }
     v
 }
 

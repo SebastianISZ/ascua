@@ -104,6 +104,9 @@ impl Nitidez {
         if self.debajo(p.barra as HWND) {
             return REPOSO_MS;
         }
+        if self.visible && !self.en_su_sitio(p.barra as HWND) && !self.encima(p.barra as HWND) {
+            self.ocultar();
+        }
         let mut c = POINT::default();
         let s = p.sitio;
         if GetCursorPos(&mut c) != 0 && c.x >= s.0 && c.x < s.2 && c.y >= s.1 && c.y < s.3 {
@@ -125,9 +128,16 @@ impl Nitidez {
         if !self.visible && self.puesta == Some((r.left, r.top, r.right, r.bottom)) {
             self.visible = true;
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            self.encima(barra);
         }
-        crate::barra::copia(self.visible);
+        if self.visible {
+            if self.encima(barra) {
+                crate::barra::copia(true);
+            } else {
+                self.ocultar();
+            }
+        } else {
+            crate::barra::copia(false);
+        }
     }
 
     pub unsafe fn ocultar(&mut self) {
@@ -145,7 +155,12 @@ impl Nitidez {
         if self.debajo(barra) {
             return;
         }
-        let Some(c) = self.capa.lock().ok().and_then(|mut c| c.take()) else { return self.encima(barra) };
+        let Some(c) = self.capa.lock().ok().and_then(|mut c| c.take()) else {
+            if self.visible && !self.encima(barra) {
+                self.ocultar();
+            }
+            return;
+        };
         // Una imagen sin un solo trazo (la barra aun sin pintar) no sirve de copia; si no, fallar la esconde.
         if !sirve(&c.px) {
             return self.ocultar();
@@ -167,8 +182,16 @@ impl Nitidez {
         } else {
             return self.ocultar(); // sin imagen nueva no se deja la vieja: la barra vuelve a opaca y se reintenta
         }
-        self.encima(barra);
-        crate::barra::copia(true);
+        if self.encima(barra) {
+            crate::barra::copia(true);
+        } else {
+            self.ocultar();
+        }
+    }
+
+    /// true si la copia nitida esta realmente visible, en la misma capa y justo encima de la barra.
+    unsafe fn en_su_sitio(&self, barra: HWND) -> bool {
+        self.visible && IsWindowVisible(self.hwnd) != 0 && !crate::filo::otra_capa(barra, self.hwnd) && GetWindow(barra, GW_HWNDPREV) == self.hwnd
     }
 
     /// Con Inicio abierto sobre un juego, Windows sube la barra a una capa donde la copia no puede entrar: quedaria debajo
@@ -181,13 +204,17 @@ impl Nitidez {
         si
     }
 
-    /// Lo que tape la barra (Inicio, un juego) tapa tambien los iconos.
-    pub unsafe fn encima(&self, barra: HWND) {
-        let sobre = GetWindow(barra, GW_HWNDPREV);
-        if self.visible && sobre != self.hwnd {
+    /// Lo que tape la barra (Inicio, un juego) tapa tambien los iconos. Devuelve true solo si quedo visible y encima de ella.
+    pub unsafe fn encima(&self, barra: HWND) -> bool {
+        if !self.visible || IsWindowVisible(self.hwnd) == 0 || crate::filo::otra_capa(barra, self.hwnd) {
+            return false;
+        }
+        if GetWindow(barra, GW_HWNDPREV) != self.hwnd {
+            let sobre = GetWindow(barra, GW_HWNDPREV);
             let sitio = if sobre.is_null() { -1isize as HWND } else { sobre };
             SetWindowPos(self.hwnd, sitio, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+        self.en_su_sitio(barra)
     }
 }
 

@@ -115,6 +115,8 @@ pub unsafe fn animaciones() -> bool {
 pub struct Mezclador {
     pub hwnd: HWND,
     pub cierre_ms: u64,
+    /// true justo tras ocultarse: ignora solo el primer clic de cierre que llega detras de WM_ACTIVATE.
+    pub rebote: bool,
     l: Lienzo,
     audio: Audio,
     iconos: HashMap<String, Option<Vec<u32>>>,
@@ -160,15 +162,44 @@ impl Mezclador {
         }
         let x = (x - l.ancho / 2).clamp(area.left + margen, (area.right - l.ancho - margen).max(area.left + margen));
         let lugar = (x, if abajo { area.bottom - margen } else { area.top + margen }, abajo);
-        // Se toma antes de mostrarse y con el alto maximo, por si aparecen mas aplicaciones con la ventana abierta.
-        let foto_alto = (alto(tope) * esc).round() as i32;
+        // Captura solo el alto actual mas un pequeno margen (3 filas extra), en vez de toda la pantalla.
+        let filas_foto = (audio.canales.len().max(1) + 3).min(tope);
+        let foto_alto = (alto(filas_foto) * esc).round() as i32;
         let cristal = Cristal::de_pantalla(lugar.0, if abajo { lugar.1 - foto_alto } else { lugar.1 }, l.ancho, foto_alto);
-        let mut m = Mezclador { hwnd, cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), res_visto: None, picos: Vec::new(), bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto, esc, lugar, tope };
+        let mut m = Mezclador { hwnd, cierre_ms: 0, rebote: false, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), res_visto: None, picos: Vec::new(), bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto, esc, lugar, tope };
         m.dibujar();
         Some(m)
     }
 
-    unsafe fn mostrarse(&self) {
+    /// Prepara el mezclador recien cerrado sin mostrarlo todavia (para poder recolocarlo en el estado antes de `mostrarse`).
+    pub unsafe fn preparar_reapertura(&mut self, area: &RECT, x: i32, abajo: bool, vista: u32) {
+        self.rebote = false;
+        self.resaltado = None;
+        self.foco = None;
+        self.arrastre = None;
+        self.picos.clear();
+        let margen = (8.0 * self.esc).round() as i32;
+        self.tope = ((((area.bottom - area.top - 2 * margen) as f64 / self.esc - CABEZA - PIE) / FILA) as usize).max(1);
+        if vista != self.vista() {
+            self.mostrar_vista(vista);
+        } else {
+            self.audio.leer();
+        }
+        let nx = (x - self.l.ancho / 2).clamp(area.left + margen, (area.right - self.l.ancho - margen).max(area.left + margen));
+        let nuevo_lugar = (nx, if abajo { area.bottom - margen } else { area.top + margen }, abajo);
+        let filas_foto = (self.audio.canales.len().max(1) + 3).min(self.tope);
+        let nuevo_alto = (alto(filas_foto) * self.esc).round() as i32;
+        if nuevo_lugar != self.lugar || self.cristal.is_none() || nuevo_alto > self.foto_alto {
+            self.lugar = nuevo_lugar;
+            self.foto_alto = nuevo_alto;
+            self.cristal = Cristal::de_pantalla(nuevo_lugar.0, if abajo { nuevo_lugar.1 - nuevo_alto } else { nuevo_lugar.1 }, self.l.ancho, nuevo_alto);
+            self.base = (Vec::new(), (0, 0));
+            self.clave.clear();
+        }
+        self.dibujar();
+    }
+
+    pub unsafe fn mostrarse(&self) {
         let hwnd = self.hwnd;
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
@@ -206,7 +237,13 @@ impl Mezclador {
             KillTimer(self.hwnd, RELOJ);
             KillTimer(self.hwnd, RELOJ_PULSO);
             ShowWindow(self.hwnd, SW_HIDE);
+            if !self.picos.is_empty() {
+                self.picos.clear();
+                self.pintar_picos();
+                self.mostrar();
+            }
             self.cierre_ms = GetTickCount64();
+            self.rebote = true;
         }
     }
 
@@ -713,7 +750,7 @@ mod pruebas {
             audio.de_muestra(salida, nombres);
             let cristal = Some(Cristal::reducir(&crate::idioma::detras(an, al, 1536, 66), an as usize, al as usize));
             let l = Lienzo::nuevo(an, al, 1.0).unwrap();
-            let mut m = Mezclador { hwnd: null_mut(), cierre_ms: 0, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), res_visto: None, picos: vec![0.6, 0.7, 0.5, 0.2, 0.0], bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto: al, esc: 1.0, lugar: (0, 0, false), tope: 8 };
+            let mut m = Mezclador { hwnd: null_mut(), cierre_ms: 0, rebote: false, l, audio, iconos: HashMap::new(), resaltado: None, foco: None, arrastre: None, raton: 0.0, clave: String::new(), res_visto: None, picos: vec![0.6, 0.7, 0.5, 0.2, 0.0], bajo: Vec::new(), cristal, base: (Vec::new(), (0, 0)), foto_alto: al, esc: 1.0, lugar: (0, 0, false), tope: 8 };
             unsafe { m.dibujar() };
             let px = m.l.copiar(0.0, 0.0, an as f64, al as f64);
             assert_eq!(px.len(), (an * al) as usize);
@@ -725,5 +762,18 @@ mod pruebas {
     #[test]
     fn el_raton_da_volumenes_de_cero_a_cien() {
         assert_eq!((valor_en(-50.0), valor_en(900.0), valor_en(152.0), valor_en(16.0), valor_en(288.0)), (0.0, 1.0, 0.5, 0.0, 1.0));
+    }
+
+    #[test]
+    fn el_rebote_se_consuma_una_sola_vez() {
+        let a = RECT { left: 0, top: 48, right: 1920, bottom: 1080 };
+        unsafe {
+            let Some(mut m) = Mezclador::oculto(&w("STATIC"), null_mut(), 1.0, &a, 1700, false, SALIDA) else { return };
+            assert!(!m.rebote);
+            m.rebote = true;
+            m.preparar_reapertura(&a, 1700, false, SALIDA);
+            assert!(!m.rebote, "preparar_reapertura debe limpiar rebote");
+            assert!(m.foto_alto <= (alto(m.tope) * 1.0).round() as i32);
+        }
     }
 }

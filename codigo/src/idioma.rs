@@ -82,6 +82,22 @@ const TEXTOS: &[(&str, &str, &str)] = &[
     ("Abrir", "Open", "Abrir"),
     ("Mezclador", "Mixer", "Mixer"),
     ("Abrir gestión", "Open settings", "Abrir configurações"),
+    ("Bloq Mayús activo", "Caps Lock on", "Caps Lock ativado"),
+    ("Bloq Mayús apagado", "Caps Lock off", "Caps Lock desativado"),
+    ("Teclado", "Keyboard", "Teclado"),
+    ("Mayúsculas activadas", "Uppercase enabled", "Maiúsculas ativadas"),
+    ("Mayúsculas desactivadas", "Uppercase disabled", "Maiúsculas desativadas"),
+    ("Español", "Spanish", "Espanhol"),
+    ("Portugués", "Portuguese", "Português"),
+    ("Inglés", "English", "Inglês"),
+    ("Francés", "French", "Francês"),
+    ("Alemán", "German", "Alemão"),
+    ("Italiano", "Italian", "Italiano"),
+    ("Ruso", "Russian", "Russo"),
+    ("Japonés", "Japanese", "Japonês"),
+    ("Coreano", "Korean", "Coreano"),
+    ("Chino", "Chinese", "Chinês"),
+    ("Otro idioma", "Other layout", "Outro idioma"),
     ("Salir", "Exit", "Sair"),
     ("Normal", "Normal", "Normal"),
     ("Como la trae Windows", "The way Windows ships it", "Como vem no Windows"),
@@ -604,7 +620,7 @@ mod pruebas {
             for l in codigo.lines().filter(|l| !l.trim_start().starts_with("//")) {
                 for s in l.split('"').skip(1).step_by(2) {
                     let frase = s.chars().next().map_or(false, |c| c.is_uppercase() || c == '¿') && s.chars().nth(1).map_or(false, |c| c.is_lowercase() || c == 'Q' || c == 'E');
-                    let ajeno = s.contains("Ascua -") || s.starts_with("Ascua: {") || s.starts_with("Ascua/") || ["Ascua", "GET", "Accept", "Windows.", "Local"].iter().any(|p| s == *p || p.ends_with('.') && s.starts_with(p));
+                    let ajeno = s.contains("Ascua -") || s.starts_with("Ascua: {") || s.starts_with("Ascua/") || ["Ascua", "GET", "Accept", "Windows.", "Local", "DE"].iter().any(|p| s == *p || p.ends_with('.') && s.starts_with(p));
                     if frase && !ajeno && !TEXTOS.iter().any(|f| f.0 == s) {
                         falta.push(s);
                     }

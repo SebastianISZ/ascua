@@ -20,8 +20,9 @@ use std::sync::{Arc, Mutex};
 
 type Tam = (f64, f64);
 
-const ABIERTA: Tam = (410.0, 252.0);
+const ABIERTA: Tam = (480.0, 222.0);
 const VOLUMEN: Tam = (288.0, 48.0);
+const RAPIDO: Tam = (264.0, 44.0);
 const AVISO: Tam = (320.0, 56.0);
 const ALTO: f64 = 32.0;
 /// Donde acaba el contenido de cada pagina.
@@ -35,12 +36,16 @@ const R_DATOS: usize = 5;
 const R_SEGUNDO: usize = 6;
 const R_PULSO: usize = 7;
 const R_TRADU: usize = 8;
+const R_TECLA: usize = 9;
+/// Ritmo ligero para detectar Bloq Mayus e idioma del teclado al instante, sin hooks globales.
+const TECLA_MS: u32 = 80;
 /// Pausa al escribir tras la que se traduce.
 const TRADU_MS: u32 = 600;
 const CUADRO_MS: u32 = 15;
 const ABRIR_MS: u32 = 120;
 const CERRAR_MS: u32 = 350;
 const VOLUMEN_MS: u32 = 1400;
+const RAPIDO_MS: u32 = 1500;
 const AVISO_MS: u32 = 4000;
 const DATOS_MS: u32 = 500;
 const PULSO_MS: u32 = 80;
@@ -157,6 +162,8 @@ struct Pasajero {
     texto: Option<(String, String)>,
     color: u8, // 0 acento, 1 en uso, 2 en silencio
     volumen: f32,
+    /// true: reaccion rapida (Bloq Mayus, teclado, micro) — dura menos, es mas compacta y cede ante volumen o recordatorios.
+    rapido: bool,
 }
 
 enum Respuesta {
@@ -197,12 +204,16 @@ pub struct Isla {
     l: Option<Lienzo>,
     /// Lo dibujado, antes de recortarlo.
     contenido: Vec<u32>,
-    /// Tamano de ahora, de donde viene y a donde va.
+    /// Tamano de ahora, a donde va y velocidad del resorte (px/s).
     forma: Tam,
-    de: Tam,
     a: Tam,
+    vel: Tam,
     desde: u64,
+    ultimo_ms: u64,
     animando: bool,
+    /// Estado anterior de Bloq Mayus e idioma del teclado (None hasta el primer latido).
+    mayus_visto: Option<bool>,
+    teclado_visto: Option<u16>,
     clave: String,
     /// El boton que tenia el raton encima la ultima vez que se dibujo.
     res_visto: Option<Boton>,
@@ -223,6 +234,8 @@ pub struct Isla {
     sonido: Option<Audio>,
     micro: Option<Audio>,
     nivel: u8,
+    /// Nivel fino de voz (0..=16) para llenar el icono del microfono de verde desde abajo.
+    nivel_voz: u8,
     musica: Option<Musica>,
     /// Volumen del programa que suena, recien cambiado con la rueda, y cuando se cambio.
     rueda: Option<(f32, u64)>,
@@ -405,9 +418,62 @@ fn color_de(k: u8) -> Color {
 /// Barra de volumen de la pagina Controles: x, y, ancho, alto y radio.
 const LINEA: (f64, f64, f64, f64, f64) = (20.0, 16.0, 312.0, 54.0, 16.0);
 
-fn mezclar(a: Tam, b: Tam, k: f64) -> Tam {
-    let k = 1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3); // sale rapida y llega suave
-    (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)
+/// Constantes del resorte amortiguado (Isla 1.3): abre rapido, asienta suave y mantiene velocidad al interrumpirse.
+const RESORTE_K: f64 = 320.0;
+const RESORTE_C: f64 = 29.0;
+
+/// Un paso de integracion del resorte amortiguado en ambos ejes. Devuelve (pos, vel, quieto).
+fn paso_resorte(pos: Tam, vel: Tam, dest: Tam, dt: f64) -> (Tam, Tam, bool) {
+    let dt = dt.clamp(0.001, 0.032);
+    let eje = |p: f64, v: f64, d: f64| {
+        let a = RESORTE_K * (d - p) - RESORTE_C * v;
+        let nv = v + a * dt;
+        let np = p + nv * dt;
+        if (d - np).abs() < 0.35 && nv.abs() < 4.0 { (d, 0.0, true) } else { (np, nv, false) }
+    };
+    let (w, vw, qw) = eje(pos.0, vel.0, dest.0);
+    let (h, vh, qh) = eje(pos.1, vel.1, dest.1);
+    ((w, h), (vw, vh), qw && qh)
+}
+
+/// Curva suave (smoothstep) para la entrada escalonada del contenido mientras la pastilla se abre.
+fn revelado_suave(avance: f64) -> f64 {
+    let t = ((avance - 0.28) / 0.52).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Codigo corto (ES/EN/PT/...) del idioma de teclado de Windows a partir del LANGID primario.
+fn codigo_teclado(lang_id: u16) -> &'static str {
+    match lang_id & 0x3FF {
+        0x0A => "ES",
+        0x09 => "EN",
+        0x16 => "PT",
+        0x0C => "FR",
+        0x07 => "DE",
+        0x10 => "IT",
+        0x19 => "RU",
+        0x11 => "JA",
+        0x12 => "KO",
+        0x04 => "ZH",
+        _ => "--",
+    }
+}
+
+/// Nombre legible del idioma de teclado de Windows a partir del LANGID primario.
+fn nombre_teclado(lang_id: u16) -> &'static str {
+    match lang_id & 0x3FF {
+        0x0A => "Español",
+        0x09 => "Inglés",
+        0x16 => "Portugués",
+        0x0C => "Francés",
+        0x07 => "Alemán",
+        0x10 => "Italiano",
+        0x19 => "Ruso",
+        0x11 => "Japonés",
+        0x12 => "Coreano",
+        0x04 => "Chino",
+        _ => "Otro idioma",
+    }
 }
 
 /// De una a otra, en circulo.
@@ -450,7 +516,7 @@ impl Isla {
 
     fn de(hwnd: HWND, esc: f64, agenda: Agenda) -> Isla {
         let cero = (ALTO, ALTO);
-        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, de: cero, a: cero, desde: 0, animando: false, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, tiempo_ms: 0, sin_red: false, guardando: false, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, medio: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
+        Isla { hwnd, esc, l: None, contenido: Vec::new(), forma: cero, a: cero, vel: (0.0, 0.0), desde: 0, ultimo_ms: 0, animando: false, mayus_visto: None, teclado_visto: None, clave: String::new(), res_visto: None, sitio: Sitio::default(), a_la_vista: false, abierta: false, fija: false, pin: false, pagina: 0, zonas: Vec::new(), res: None, foco: None, arrastre: false, raton: (0.0, 0.0), pasajero: None, sonido: None, micro: None, nivel: 0, nivel_voz: 0, musica: None, rueda: None, uso: None, agenda, reloj: Temporizador::default(), tiempo: None, clima_ms: 0, tiempo_ms: 0, sin_red: false, guardando: false, buscando: false, fallo: "", llega: Default::default(), mes: (0, 0), campo: String::new(), cursor: 0, medio: 0, nota: 0, primera: 0, equipo: None, estante: crate::estante::Estante::cargar(), porta: crate::portapapeles::Historial::default(), tradu: traductor::Estado::nuevo(crate::idioma::actual()), sube: 0 }
     }
 
     // ---- lo que le cuenta Ascua ----
@@ -474,8 +540,40 @@ impl Isla {
         if encendida && self.agenda.ciudad.is_some() && ms >= self.clima_ms {
             self.pedir_tiempo(ms);
         }
+        // Reacciones rapidas de sistema: Bloq Mayus e idioma del teclado.
+        self.revisar_teclas(encendida, v.is_empty());
         self.dibujar();
         v
+    }
+
+    /// Detecta cambios de Bloq Mayus o idioma del teclado. Devuelve true si mostro un aviso.
+    unsafe fn revisar_teclas(&mut self, encendida: bool, libre: bool) -> bool {
+        let mut aviso_libre = libre && !self.abierta && self.pasajero.as_ref().map_or(true, |p| p.rapido);
+        let mut cambio = false;
+        let mayus = (GetKeyState(0x14) & 1) != 0;
+        if let Some(prev) = self.mayus_visto.replace(mayus) {
+            if encendida && aviso_libre && prev != mayus {
+                let (tit, sub, col) = if mayus { ("Bloq Mayús activo", "Mayúsculas activadas", 1) } else { ("Bloq Mayús apagado", "Mayúsculas desactivadas", 0) };
+                self.avisar_rapido(I_AVISO, col, t(tit).into(), t(sub).into());
+                aviso_libre = false;
+                cambio = true;
+            }
+        }
+        let fg = GetForegroundWindow();
+        if !fg.is_null() {
+            let hilo = GetWindowThreadProcessId(fg, null_mut());
+            let lang = (GetKeyboardLayout(hilo) as usize & 0xFFFF) as u16;
+            if lang != 0 {
+                if let Some(prev) = self.teclado_visto.replace(lang) {
+                    let cod = codigo_teclado(lang);
+                    if encendida && aviso_libre && codigo_teclado(prev) != cod {
+                        self.avisar_rapido(I_TRADU, 0, format!("{} · {}", t("Teclado"), cod), t(nombre_teclado(lang)).into());
+                        cambio = true;
+                    }
+                }
+            }
+        }
+        cambio
     }
 
     unsafe fn acabo_el_reloj(&mut self, ms: u64) -> Option<(String, String)> {
@@ -489,24 +587,40 @@ impl Isla {
     /// Quien usa el microfono. Avisa si se acaba de silenciar o de abrir.
     pub unsafe fn microfono(&mut self, uso: Uso) {
         let antes = self.uso.replace(uso.clone());
+        let apps_cambiaron = antes.as_ref().map_or(false, |a| a.apps != uso.apps);
         if antes.map_or(false, |a| a.mudo != uso.mudo) && !(self.abierta && self.pagina <= P_MICRO) {
             let (i, c, a, b) = if uso.mudo { (I_MICRO_MUDO, 2, "Micrófono silenciado", "Ninguna aplicación te oye") } else { (I_MICRO, 1, "Micrófono abierto", "Las aplicaciones vuelven a oírte") };
-            self.avisar(i, c, t(a).into(), t(b).into());
+            self.avisar_rapido(i, c, t(a).into(), t(b).into());
+        }
+        self.ajustar_pulso();
+        if !self.abierta && apps_cambiaron && !uso.mudo && !uso.apps.is_empty() {
+            if let Some(m) = self.micro.as_mut() {
+                m.leer();
+            }
         }
         self.dibujar();
     }
 
     /// Cambio el volumen general, desde aqui o desde donde sea.
     pub unsafe fn volumen(&mut self, v: f32, mudo: bool) {
-        if !self.abierta && self.pasajero.as_ref().map_or(true, |p| p.texto.is_none()) {
-            self.pasajero = Some(Pasajero { icono: if mudo { I_SILENCIO } else { I_VOLUMEN }, texto: None, color: if mudo { 2 } else { 0 }, volumen: v });
+        if !self.abierta && self.pasajero.as_ref().map_or(true, |p| p.texto.is_none() || p.rapido) {
+            self.pasajero = Some(Pasajero { icono: if mudo { I_SILENCIO } else { I_VOLUMEN }, texto: None, color: if mudo { 2 } else { 0 }, volumen: v, rapido: false });
             SetTimer(self.hwnd, R_PASAJERO, VOLUMEN_MS, null_mut());
             self.dibujar();
         }
     }
 
+    unsafe fn avisar_rapido(&mut self, icono: u8, color: u8, titulo: String, texto: String) {
+        if self.abierta || self.pasajero.as_ref().map_or(false, |p| !p.rapido) {
+            return;
+        }
+        self.pasajero = Some(Pasajero { icono, texto: Some((titulo, texto)), color, volumen: 0.0, rapido: true });
+        SetTimer(self.hwnd, R_PASAJERO, RAPIDO_MS, null_mut());
+        self.dibujar();
+    }
+
     unsafe fn avisar(&mut self, icono: u8, color: u8, titulo: String, texto: String) {
-        self.pasajero = Some(Pasajero { icono, texto: Some((titulo, texto)), color, volumen: 0.0 });
+        self.pasajero = Some(Pasajero { icono, texto: Some((titulo, texto)), color, volumen: 0.0, rapido: false });
         SetTimer(self.hwnd, R_PASAJERO, AVISO_MS, null_mut());
         self.dibujar();
     }
@@ -572,34 +686,48 @@ impl Isla {
         if !self.abierta {
             return;
         }
-        for r in [R_CERRAR, R_DATOS, R_PULSO] {
+        for r in [R_CERRAR, R_DATOS] {
             KillTimer(self.hwnd, r);
         }
         (self.abierta, self.fija, self.arrastre) = (false, false, false);
         (self.res, self.foco) = (None, None);
-        (self.sonido, self.micro, self.musica, self.equipo) = (None, None, None, None);
+        (self.sonido, self.musica, self.equipo) = (None, None, None);
         self.pin = false;
         self.zonas.clear();
         self.campo.clear();
         self.cursor = 0;
+        self.ajustar_pulso();
         self.dibujar();
+    }
+
+    /// Abre o cierra el medidor de picos segun si toca mostrar voz (abierta en Controles/Microfono, o plegada con micro activo y visible).
+    unsafe fn ajustar_pulso(&mut self) {
+        let voz_activa = self.sitio.visible && self.uso.as_ref().map_or(false, |u| !u.mudo && !u.apps.is_empty());
+        let necesita = (self.abierta && self.pagina <= P_MICRO) || (!self.abierta && voz_activa);
+        if necesita != self.micro.is_some() {
+            self.micro = if necesita { Audio::abrir(MICRO) } else { None };
+        }
+        if necesita && self.micro.is_some() {
+            SetTimer(self.hwnd, R_PULSO, PULSO_MS, null_mut());
+        } else {
+            KillTimer(self.hwnd, R_PULSO);
+            self.nivel = 0;
+            self.nivel_voz = 0;
+        }
+        if self.sitio.visible && !self.abierta && !self.hwnd.is_null() {
+            SetTimer(self.hwnd, R_TECLA, TECLA_MS, null_mut());
+        } else if !self.hwnd.is_null() {
+            KillTimer(self.hwnd, R_TECLA);
+        }
     }
 
     /// Abre lo que necesita la pagina de ahora y suelta lo demas.
     unsafe fn preparar(&mut self) {
         let sonido = self.pagina == P_CONTROLES;
-        let micro = self.pagina <= P_MICRO;
         if sonido != self.sonido.is_some() {
             self.sonido = if sonido { Audio::abrir(SALIDA) } else { None };
         }
-        if micro != self.micro.is_some() {
-            self.micro = if micro { Audio::abrir(MICRO) } else { None };
-        }
-        if micro {
-            SetTimer(self.hwnd, R_PULSO, PULSO_MS, null_mut());
-        } else {
-            KillTimer(self.hwnd, R_PULSO);
-        }
+        self.ajustar_pulso();
         if self.pagina == P_NOTAS && self.nota <= agenda::ahora() {
             self.nota = (agenda::ahora() / 60 + 1) * 60;
         }
@@ -633,12 +761,26 @@ impl Isla {
     }
 
     fn en_otro_hilo(&self, f: impl FnOnce() -> Respuesta + Send + 'static) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ACTIVOS: AtomicUsize = AtomicUsize::new(0);
+        if ACTIVOS.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < 6).then_some(n + 1)).is_err() {
+            return;
+        }
+        struct Cuenta;
+        impl Drop for Cuenta {
+            fn drop(&mut self) {
+                ACTIVOS.fetch_sub(1, Ordering::Release);
+            }
+        }
         let (sale, h) = (self.llega.clone(), self.hwnd as usize);
-        std::thread::spawn(move || {
+        if std::thread::Builder::new().spawn(move || {
+            let _c = Cuenta;
             let r = f();
             sale.lock().unwrap_or_else(|e| e.into_inner()).push(r);
             unsafe { PostMessageW(h as HWND, MSG_TIEMPO, 0, 0) };
-        });
+        }).is_err() {
+            ACTIVOS.fetch_sub(1, Ordering::Release);
+        }
     }
 
     fn poner_ciudad(&mut self, c: Ciudad) {
@@ -830,6 +972,7 @@ impl Isla {
     fn destino(&self) -> Tam {
         match (&self.pasajero, self.abierta) {
             (_, true) => ABIERTA,
+            (Some(p), _) if p.rapido => RAPIDO,
             (Some(p), _) if p.texto.is_some() => AVISO,
             (Some(_), _) => VOLUMEN,
             _ => (self.ancho_plegada(), ALTO),
@@ -846,7 +989,8 @@ impl Isla {
             self.l = Lienzo::nuevo(ALTO as i32, ALTO as i32, self.esc); // para medir los textos
         }
         let a = self.destino();
-        let clave = if self.abierta { self.clave_abierta() } else { format!("{:?}{:?}{a:?}{}{}{}", self.pasajero.as_ref().map(|p| (&p.texto, p.icono, p.volumen)), self.resumen(), FONDO(), ACENTO(), crate::idioma::actual()) };
+        let nivel_plegada = if !self.abierta && self.uso.as_ref().map_or(false, |u| !u.mudo && !u.apps.is_empty()) { self.nivel_voz } else { 0 };
+        let clave = if self.abierta { self.clave_abierta() } else { format!("{:?}{:?}{a:?}{}{}{}{}", self.pasajero.as_ref().map(|p| (&p.texto, p.icono, p.volumen)), self.resumen(), nivel_plegada, FONDO(), ACENTO(), crate::idioma::actual()) };
         let antes = std::mem::replace(&mut self.res_visto, self.res);
         if clave == self.clave {
             if self.abierta && antes != self.res {
@@ -857,12 +1001,15 @@ impl Isla {
         }
         self.clave = clave;
         if a != self.a {
-            (self.de, self.a, self.desde) = (self.forma, a, GetTickCount64());
+            let ahora = GetTickCount64();
+            (self.a, self.desde, self.ultimo_ms) = (a, ahora, ahora);
             self.animando = self.a_la_vista && crate::mezclador::animaciones();
             if self.animando {
                 SetTimer(self.hwnd, R_CUADRO, CUADRO_MS, null_mut());
             } else {
+                KillTimer(self.hwnd, R_CUADRO);
                 self.forma = a;
+                self.vel = (0.0, 0.0);
             }
         }
         self.pintar();
@@ -872,8 +1019,8 @@ impl Isla {
     fn clave_abierta(&self) -> String {
         let comun = format!("{}{}{:?}{}{}{}", self.pagina, self.pin, self.foco, FONDO(), ACENTO(), crate::idioma::actual());
         let suyo = match self.pagina {
-            P_CONTROLES => format!("{:?}{:?}{:?}{}{:?}", self.rueda.map(|r| r.0), self.sonido.as_ref().map(|s| (s.vol, s.mudo, s.hay())), self.uso, self.nivel, self.pista().map(|p| (p.titulo.clone(), p.artista.clone(), p.suena, p.va(unsafe { GetTickCount64() }) / 1000, p.caratula.is_some()))),
-            P_MICRO => format!("{:?}{}", self.micro.as_ref().map(|m| (m.mudo, m.dispositivo.clone(), m.canales.iter().map(|c| (c.nombre.clone(), c.mudo)).collect::<Vec<_>>())), self.nivel),
+            P_CONTROLES => format!("{:?}{:?}{:?}{}{}{:?}", self.rueda.map(|r| r.0), self.sonido.as_ref().map(|s| (s.vol, s.mudo, s.hay())), self.uso, self.nivel, self.nivel_voz, self.pista().map(|p| (p.titulo.clone(), p.artista.clone(), p.suena, p.va(unsafe { GetTickCount64() }) / 1000, p.caratula.is_some()))),
+            P_MICRO => format!("{:?}{}{}", self.micro.as_ref().map(|m| (m.mudo, m.dispositivo.clone(), m.canales.iter().map(|c| (c.nombre.clone(), c.mudo)).collect::<Vec<_>>())), self.nivel, self.nivel_voz),
             P_CALENDARIO => format!("{:?}{}{}", self.mes, agenda::ahora() / DIA, self.agenda.lista.len()),
             P_CLIMA => format!("{}{:?}{:?}{}{}{}{}", self.sin_red, self.tiempo, self.agenda.ciudad, self.campo, self.cursor, self.buscando, self.fallo),
             P_RELOJ => format!("{:?}{}", self.reloj.marcha, agenda::reloj(self.reloj.resta(unsafe { GetTickCount64() }))),
@@ -889,10 +1036,11 @@ impl Isla {
     /// Solo cambio el boton que tiene el raton encima: se redibujan el de antes y el de ahora. Queda igual que con `pintar`.
     unsafe fn retocar(&mut self, antes: Option<Boton>) {
         let Some(mut l) = self.l.take() else { return };
-        let trozos: Vec<_> = self.zonas.iter().filter(|z| Some(z.b) == antes || Some(z.b) == self.res).map(|z| match z.b {
-            Boton::Pagina(_) | Boton::Fijar => (0.0, z.y - 48.0, ABIERTA.0, z.h + 56.0), // encima sale su nombre
+        let mut trozos: Vec<_> = self.zonas.iter().filter(|z| Some(z.b) == antes || Some(z.b) == self.res).map(|z| match z.b {
+            Boton::Pagina(_) | Boton::Fijar if z.x >= 398.0 => (120.0, 0.0, ABIERTA.0 - 120.0, ABIERTA.1), // riel derecho y su rotulo a la izquierda
             _ => (z.x - 8.0, z.y - 8.0, z.w + 16.0, z.h + 16.0),
         }).collect();
+        trozos.dedup();
         for t in trozos {
             l.pegar(&self.contenido, 0.0, 0.0, ABIERTA.0, ABIERTA.1);
             l.recortar(Some(t));
@@ -939,9 +1087,15 @@ impl Isla {
         if let Some(q) = &self.pasajero {
             let c = color_de(q.color);
             if let Some((titulo, texto)) = &q.texto {
-                p.sello(q.icono, x + 10.0, y + 10.0, 36.0, 18.0, c);
-                p.l.texto_corto(x + 58.0, y + 9.0, titulo, F_SEMI14, TEXTO(), 240.0);
-                p.l.texto_corto(x + 58.0, y + 29.0, texto, F_REG12, SEC(), 240.0);
+                if q.rapido {
+                    p.sello(q.icono, x + 7.0, y + 7.0, 30.0, 15.0, c);
+                    p.l.texto_corto(x + 47.0, y + 5.0, titulo, F_SEMI13, TEXTO(), 204.0);
+                    p.l.texto_corto(x + 47.0, y + 23.0, texto, F_REG11, SEC(), 204.0);
+                } else {
+                    p.sello(q.icono, x + 10.0, y + 10.0, 36.0, 18.0, c);
+                    p.l.texto_corto(x + 58.0, y + 9.0, titulo, F_SEMI14, TEXTO(), 240.0);
+                    p.l.texto_corto(x + 58.0, y + 29.0, texto, F_REG12, SEC(), 240.0);
+                }
             } else {
                 let mudo = q.color == 2;
                 let que = if mudo { t("Silencio").to_string() } else { cifra(format!("{:.0} %", q.volumen * 100.0)) };
@@ -963,7 +1117,15 @@ impl Isla {
         }
         if voz > 0 {
             let _ = cx;
-            p.l.icono_de(if voz == 2 { I_MICRO_MUDO } else { I_MICRO }, x + self.a.0 - 29.0, y + 7.5, 17.0, color_de(voz));
+            let (mx, my) = (x + self.a.0 - 29.0, y + 7.5);
+            if voz == 2 {
+                p.l.icono_de(I_MICRO_MUDO, mx, my, 17.0, color_de(2));
+            } else {
+                let k = (self.nivel_voz.min(16) as f64) / 16.0;
+                let base = if oscuro() { mezcla(FONDO(), BLANCO, 0.78) } else { SEC() };
+                let lleno = mezcla(USO(), rgb(74, 222, 128), k);
+                p.l.icono_nivel(I_MICRO, mx, my, 17.0, base, lleno, k);
+            }
         }
     }
 
@@ -980,39 +1142,42 @@ impl Isla {
             P_TRADU => self.pagina_tradu(p),
             _ => self.pagina_equipo(p),
         }
-        // Las diez paginas, abajo, y la chincheta aparte (Figma 79:1344 y 79:1757).
-        p.ficha(20.0, 208.0, 332.0, 32.0, 16.0);
+        // Las diez paginas en un riel 2x5 a la derecha (botones circulares de 28 px), y la chincheta debajo.
+        p.ficha(402.0, 14.0, 66.0, 156.0, 18.0);
         let mut rotulo = None;
         for (i, (nombre, icono)) in PAGINAS.iter().enumerate() {
-            let (b, x, sel) = (Boton::Pagina(i as u8), 20.0 + 33.2 * i as f64, self.pagina == i as u8);
+            let (col, row) = (i % 2, i / 2);
+            let (x, y) = (406.0 + 30.0 * col as f64, 18.0 + 30.0 * row as f64);
+            let (b, sel) = (Boton::Pagina(i as u8), self.pagina == i as u8);
             if sel {
-                p.l.realce(x + 1.0, 210.0, 31.2, 28.0, 14.0);
+                p.l.realce(x, y, 28.0, 28.0, 14.0);
             } else if p.res == Some(b) {
-                p.l.rrect(x + 1.0, 210.0, 31.2, 28.0, 14.0, CARBON(), 0.10);
+                p.l.rrect(x, y, 28.0, 28.0, 14.0, CARBON(), 0.10);
             }
             let icono = if i as u8 == P_CLIMA { self.tiempo.map_or(*icono, |t| clima::que(t.codigo, t.dia).1) } else { *icono };
-            p.l.icono_de(icono, x + 8.1, 215.5, 17.0, if sel { CARBON_FIJO } else { SEC() });
-            p.zona((x + 1.0, 210.0, 31.2, 28.0), 14.0, b);
+            p.l.icono_de(icono, x + 6.0, y + 6.0, 16.0, if sel { CARBON_FIJO } else { SEC() });
+            p.zona((x, y, 28.0, 28.0), 14.0, b);
             if p.res == Some(b) || p.foco == Some(b) {
-                rotulo = Some((*nombre, x + 16.6));
+                rotulo = Some((*nombre, y + 14.0));
             }
         }
         let b = Boton::Fijar;
-        p.l.rrect(358.0, 208.0, 32.0, 32.0, 16.0, if self.pin { ACENTO() } else { TARJ() }, 1.0);
+        p.l.rrect(402.0, 178.0, 66.0, 30.0, 15.0, if self.pin { ACENTO() } else { TARJ() }, 1.0);
         if p.res == Some(b) {
-            p.l.rrect(358.0, 208.0, 32.0, 32.0, 16.0, if self.pin { 0xFF_FFFF } else { CARBON() }, if self.pin { 0.18 } else { 0.10 });
+            p.l.rrect(402.0, 178.0, 66.0, 30.0, 15.0, if self.pin { 0xFF_FFFF } else { CARBON() }, if self.pin { 0.18 } else { 0.10 });
         }
-        p.l.icono_de(I_FIJAR, 365.5, 215.5, 17.0, if self.pin { CARBON_FIJO } else { SEC() });
-        p.zona((358.0, 208.0, 32.0, 32.0), 16.0, b);
+        p.l.icono_de(I_FIJAR, 427.0, 185.0, 16.0, if self.pin { CARBON_FIJO } else { SEC() });
+        p.zona((402.0, 178.0, 66.0, 30.0), 15.0, b);
         if p.res == Some(b) || p.foco == Some(b) {
-            rotulo = Some((if self.pin { "Soltar" } else { "Dejar abierta" }, 374.0));
+            rotulo = Some((if self.pin { "Soltar" } else { "Dejar abierta" }, 193.0));
         }
-        // El nombre de la que se senala: los iconos solos no bastan.
-        if let Some((nombre, cx)) = rotulo {
+        // El nombre de la que se senala, a la izquierda del riel: los iconos solos no bastan.
+        if let Some((nombre, cy)) = rotulo {
             let w = p.l.medir(nombre, F_REG12) + 20.0;
-            let x = (cx - w / 2.0).clamp(12.0, 398.0 - w);
-            p.l.rrect(x, 179.0, w, 24.0, 12.0, TEXTO(), 1.0);
-            p.l.texto(x + 10.0, 183.0, nombre, F_REG12, FONDO(), false);
+            let x = (394.0 - w).max(12.0);
+            let y = (cy - 12.0).clamp(14.0, 208.0 - 24.0);
+            p.l.rrect(x, y, w, 24.0, 12.0, TEXTO(), 1.0);
+            p.l.texto(x + 10.0, y + 4.0, nombre, F_REG12, FONDO(), false);
         }
     }
 
@@ -1045,7 +1210,16 @@ impl Isla {
         if p.res == Some(b) {
             p.l.rrect(28.0, 87.0, 36.0, 36.0, 12.0, c, 0.14);
         }
-        p.l.icono(if uso.mudo { I_MICRO_MUDO } else { I_MICRO }, 36.0, 95.0, c);
+        if uso.mudo {
+            p.l.icono(I_MICRO_MUDO, 36.0, 95.0, c);
+        } else if !uso.apps.is_empty() {
+            let k = (self.nivel_voz.min(16) as f64) / 16.0;
+            let base = if oscuro() { mezcla(FONDO(), BLANCO, 0.78) } else { SEC() };
+            let lleno = mezcla(USO(), rgb(74, 222, 128), k);
+            p.l.icono_nivel(I_MICRO, 36.0, 95.0, 20.0, base, lleno, k);
+        } else {
+            p.l.icono(I_MICRO, 36.0, 95.0, c);
+        }
         p.z.push(Zona { x: 28.0, y: 87.0, w: 36.0, h: 36.0, b });
         p.l.texto(76.0, 86.0, "Micrófono", F_SEMI13, TEXTO(), false);
         let oyen = !uso.mudo && !uso.apps.is_empty();
@@ -1443,28 +1617,29 @@ impl Isla {
         let pc = |v: f64| cifra(format!("{v:.0} %"));
         let red = q.red / 1_048_576.0;
         let v = [
-            ("Procesador", pc(q.cpu), q.cpu / 100.0),
-            ("Temperatura", if q.grados > 0.0 { format!("{:.0} °C", q.grados) } else { t("Sin dato").to_string() }, q.grados / 100.0),
-            ("Memoria", pc(q.memoria), q.memoria / 100.0),
-            ("Gráfica", pc(q.gpu), q.gpu / 100.0),
-            ("Disco", pc(q.disco), q.disco / 100.0),
-            ("Red", cifra(format!("{red:.1} MB/s")), red / 12.5),
+            ("Procesador", pc(q.cpu), q.cpu / 100.0, ACENTO()),
+            ("Temperatura", if q.grados > 0.0 { format!("{:.0} °C", q.grados) } else { t("Sin dato").to_string() }, q.grados / 100.0, rgb(245, 158, 11)),
+            ("Memoria", pc(q.memoria), q.memoria / 100.0, rgb(139, 92, 246)),
+            ("Gráfica", pc(q.gpu), q.gpu / 100.0, rgb(6, 182, 212)),
+            ("Disco", pc(q.disco), q.disco / 100.0, rgb(34, 197, 94)),
+            ("Red", cifra(format!("{red:.1} MB/s")), red / 12.5, rgb(59, 130, 246)),
         ];
-        for (i, (nombre, valor, k)) in v.into_iter().enumerate() {
+        for (i, (nombre, valor, k, col)) in v.into_iter().enumerate() {
             let (x, y) = (20.0 + 189.0 * (i % 2) as f64, 16.0 + 61.0 * (i / 2) as f64);
             p.ficha(x, y, 181.0, 54.0, 14.0);
             p.l.texto(x + 14.0, y + 10.0, nombre, F_REG12, SEC(), false);
             p.l.texto(x + 167.0, y + 9.0, &valor, F_SEMI13, TEXTO(), true);
-            p.barra(x + 14.0, y + 36.0, 153.0, 5.0, k, if k >= 0.9 { MUDO() } else { ACENTO() });
+            p.barra(x + 14.0, y + 36.0, 153.0, 5.0, k, if k >= 0.9 { MUDO() } else { col });
         }
     }
 
     /// Un cuadro: recorta lo dibujado a la forma de este momento y lo ensena.
     unsafe fn presentar(&mut self) {
-        let (abajo, forma) = (self.sitio.abajo, self.forma);
-        // Lo nuevo aparece mientras la pastilla cambia de tamano, no antes.
-        let k = if self.animando { ((self.avance() - 0.35) / 0.5).clamp(0.0, 1.0) } else { 1.0 };
+        let (abajo, raw, animando) = (self.sitio.abajo, self.forma, self.animando);
+        // Lo nuevo entra con curva suave mientras la pastilla cambia de tamano, no antes.
+        let k = if animando { revelado_suave(self.avance()) } else { 1.0 };
         let Some(l) = self.l.as_mut() else { return };
+        let forma = (raw.0.clamp(1.0, l.ancho as f64 / self.esc), raw.1.clamp(1.0, l.alto as f64 / self.esc));
         if self.contenido.len() == (l.ancho * l.alto) as usize {
             l.pastilla(&self.contenido, forma, (forma.1 / 2.0).min(28.0), abajo, FONDO(), k);
         }
@@ -1487,13 +1662,20 @@ impl Isla {
         if ver != self.a_la_vista {
             self.a_la_vista = ver;
             ShowWindow(self.hwnd, if ver { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            self.ajustar_pulso();
         }
     }
 
     unsafe fn cuadro(&mut self) {
-        let k = self.avance();
-        self.forma = mezclar(self.de, self.a, k);
-        if k >= 1.0 {
+        let ahora = GetTickCount64();
+        let dt = (ahora.saturating_sub(self.ultimo_ms) as f64 / 1000.0).max(0.008);
+        self.ultimo_ms = ahora;
+        let (pos, vel, quieto) = paso_resorte(self.forma, self.vel, self.a, dt);
+        self.forma = pos;
+        self.vel = vel;
+        if quieto || self.avance() >= 3.0 {
+            self.forma = self.a;
+            self.vel = (0.0, 0.0);
             self.animando = false;
             KillTimer(self.hwnd, R_CUADRO);
             self.pintar(); // plegada, suelta el lienzo grande
@@ -1844,15 +2026,25 @@ impl Isla {
         self.fallo = "";
     }
 
-    /// Rueda sobre los textos del traductor: los recorre.
-    fn rodar(&mut self, arriba: bool, escrito: bool) {
+    /// Rueda sobre los textos del traductor: los recorre si hay contenido desplazable; si no, deja pasar la rueda a las paginas.
+    fn rodar(&mut self, arriba: bool, escrito: bool) -> bool {
         if escrito {
+            if self.campo.is_empty() {
+                return false;
+            }
+            let antes = self.cursor;
             self.mover_cursor(Ok(arriba));
-        } else if let Some(mut l) = self.l.take() {
-            let tope = self.traducido(&mut l).1.len().saturating_sub(RENGLONES);
-            self.sube = if arriba { self.sube.min(tope).saturating_sub(1) } else { (self.sube + 1).min(tope) };
-            self.l = Some(l);
+            return self.cursor != antes;
         }
+        let Some(mut l) = self.l.take() else { return false };
+        let tope = self.traducido(&mut l).1.len().saturating_sub(RENGLONES);
+        self.l = Some(l);
+        if tope == 0 {
+            return false;
+        }
+        let antes = self.sube.min(tope);
+        self.sube = if arriba { antes.saturating_sub(1) } else { (antes + 1).min(tope) };
+        self.sube != antes
     }
 
     unsafe fn raton_dentro(&self) -> bool {
@@ -1896,10 +2088,26 @@ impl Isla {
                     }
                     R_TRADU => self.traducir(false),
                     R_PULSO => {
-                        let v = self.micro.as_ref().filter(|m| !m.mudo && !m.canales.is_empty()).map_or(0.0, |m| (1..=m.canales.len()).map(|i| m.pico(i)).fold(m.pico(0), f32::max));
-                        // La voz llena poco la escala: se reparte en decibelios, de -48 a -6.
-                        let n = if v > 0.0 { ((v.log10() * 20.0 + 48.0) / 42.0 * 4.0).ceil().clamp(0.0, 4.0) as u8 } else { 0 };
-                        self.nivel = n.max(self.nivel.saturating_sub(1));
+                        let activo = self.micro.as_ref().filter(|m| !m.mudo && (!self.abierta || !m.canales.is_empty()));
+                        let nuevo = match activo {
+                            None => 0,
+                            Some(m) => {
+                                let v = (1..=m.canales.len()).map(|i| m.pico(i)).fold(m.pico(0), f32::max);
+                                // Puerta de ruido suave (-44 dB) y escala calibrada (-46 a -14 dB) para voz hablada real.
+                                let fino = if v > 0.006 { ((v.log10() * 20.0 + 46.0) / 32.0 * 16.0).ceil().clamp(0.0, 16.0) as u8 } else { 0 };
+                                if fino >= self.nivel_voz { fino } else { self.nivel_voz.saturating_sub(2) }
+                            }
+                        };
+                        if nuevo == self.nivel_voz {
+                            return Some(Pide::Nada);
+                        }
+                        self.nivel_voz = nuevo;
+                        self.nivel = (nuevo + 3) / 4;
+                    }
+                    R_TECLA => {
+                        if !self.revisar_teclas(self.sitio.visible, true) {
+                            return Some(Pide::Nada);
+                        }
                     }
                     _ => {} // R_SEGUNDO: basta con redibujar; del final se ocupa el tic
                 }
@@ -1988,7 +2196,12 @@ impl Isla {
                         }
                     }
                     Some(b @ (Boton::TraduOrigen | Boton::TraduDestino)) => self.girar_idioma(b == Boton::TraduOrigen, giro < 0.0),
-                    _ if self.pagina == P_TRADU && self.agenda.traductor && (51.0..185.0).contains(&punto.1) => self.rodar(giro > 0.0, punto.1 < 120.0),
+                    _ if self.pagina == P_TRADU && self.agenda.traductor && self.raton.0 < DER && (51.0..185.0).contains(&self.raton.1) => {
+                        if !self.rodar(giro > 0.0, self.raton.1 < 120.0) {
+                            self.ir_a(pasar(self.pagina, giro > 0.0));
+                            self.res = self.zona_en(self.raton.0, self.raton.1);
+                        }
+                    }
                     Some(Boton::Minutos(_)) => self.reloj.cambiar(giro > 0.0),
                     Some(Boton::NotaDia(_)) => self.mover_nota(giro.signum() as i64 * DIA),
                     Some(Boton::NotaHora(_)) => self.mover_nota(giro.signum() as i64 * 5),
@@ -2000,7 +2213,7 @@ impl Isla {
                             return Some(Pide::Nada);
                         }
                         self.ir_a(pasar(self.pagina, giro > 0.0));
-                        self.res = self.zona_en(punto.0, punto.1);
+                        self.res = self.zona_en(self.raton.0, self.raton.1);
                     }
                 }
             }
@@ -2373,8 +2586,8 @@ mod pruebas {
             match k {
                 0 => i.uso = None,
                 1 => {}
-                2 => i.pasajero = Some(Pasajero { icono: I_MICRO_MUDO, texto: Some((t("Micrófono silenciado").into(), t("Ninguna aplicación te oye").into())), color: c, volumen: 0.0 }),
-                _ => i.pasajero = Some(Pasajero { icono: I_VOLUMEN, texto: None, color: c, volumen: 0.65 }),
+                2 => i.pasajero = Some(Pasajero { icono: I_MICRO_MUDO, texto: Some((t("Micrófono silenciado").into(), t("Ninguna aplicación te oye").into())), color: c, volumen: 0.0, rapido: false }),
+                _ => i.pasajero = Some(Pasajero { icono: I_VOLUMEN, texto: None, color: c, volumen: 0.65, rapido: false }),
             }
             v.push((format!("pequena{k}"), i));
         }
@@ -2677,5 +2890,85 @@ mod pruebas {
                 std::fs::write(format!("{ruta}/{n}-{nombre}.bin"), b).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn el_resorte_converge_suave_y_conserva_velocidad() {
+        let mut pos = (160.0, 32.0);
+        let mut vel = (0.0, 0.0);
+        let dest = ABIERTA;
+        let mut quieto = false;
+        let mut max_w = 0.0f64;
+        for _ in 0..80 {
+            let (p, v, q) = paso_resorte(pos, vel, dest, 0.015);
+            pos = p;
+            vel = v;
+            max_w = max_w.max(pos.0);
+            if q {
+                quieto = true;
+                break;
+            }
+        }
+        assert!(quieto, "el resorte debe asentarse en menos de 1.2 s");
+        assert_eq!(pos, dest);
+        assert!(max_w >= dest.0, "debe alcanzar el destino con un rebote natural");
+        assert!(paso_resorte((100.0, 32.0), (500.0, 0.0), (200.0, 60.0), 10.0).0.0.is_finite());
+        assert_eq!(revelado_suave(0.0), 0.0);
+        assert_eq!(revelado_suave(1.0), 1.0);
+        assert!(revelado_suave(0.54) > 0.4 && revelado_suave(0.54) < 0.6);
+        assert_eq!((codigo_teclado(0x0C0A), codigo_teclado(0x0409), codigo_teclado(0x0416)), ("ES", "EN", "PT"));
+    }
+
+    #[test]
+    fn el_riel_derecho_y_el_pulso_de_voz_se_respetan() {
+        let mut i = de_muestra(P_CLIMA);
+        unsafe { i.dibujar() };
+        assert_eq!(i.a, ABIERTA);
+        // Todas las paginas y la chincheta quedan a la derecha del contenido y dentro del margen.
+        for z in i.zonas.iter().filter(|z| matches!(z.b, Boton::Pagina(_) | Boton::Fijar)) {
+            assert!(z.x >= 400.0 && z.x + z.w <= ABIERTA.0 - 8.0, "{:?} fuera del riel derecho: {}/{}", z.b, z.x, z.w);
+        }
+        // Con el micro activo y plegada, subir `nivel_voz` cambia la clave y redibuja; silenciado no.
+        let mut p = de_muestra(P_CONTROLES);
+        p.abierta = false;
+        p.uso = Some(Uso { hay: true, mudo: false, apps: vec!["Discord".into()] });
+        p.nivel_voz = 0;
+        unsafe { p.dibujar() };
+        let k0 = p.clave.clone();
+        p.nivel_voz = 10;
+        unsafe { p.dibujar() };
+        assert_ne!(p.clave, k0, "con micro activo, un cambio de voz debe redibujar la pastilla");
+        p.uso = Some(Uso { hay: true, mudo: true, apps: vec!["Discord".into()] });
+        p.nivel_voz = 0;
+        unsafe { p.dibujar() };
+        let km = p.clave.clone();
+        p.nivel_voz = 16;
+        unsafe { p.dibujar() };
+        assert_eq!(p.clave, km, "silenciado, el nivel no debe provocar repintados");
+        // En el traductor vacio, la rueda debe dejar pasar el giro a las paginas siguientes/anteriores.
+        let mut tr = de_muestra(P_TRADU);
+        tr.agenda.traductor = true;
+        tr.campo.clear();
+        tr.tradu.salida.clear();
+        assert!(!tr.rodar(true, true), "campo vacio no debe atrapar la rueda");
+        assert!(!tr.rodar(false, false), "salida vacia no debe atrapar la rueda");
+        assert_eq!(pasar(P_TRADU, true), P_PORTA);
+        assert_eq!(pasar(P_TRADU, false), P_CONTROLES);
+        // WM_MOUSEWHEEL sobre el traductor vacio (coordenadas de cliente) debe volver a Portapapeles o reiniciar en Controles.
+        tr.raton = (150.0, 90.0);
+        unsafe { tr.mensaje(WM_MOUSEWHEEL, (120u16 as usize) << 16, 0) };
+        assert_eq!(tr.pagina, P_PORTA);
+        tr.pagina = P_TRADU;
+        tr.raton = (420.0, 90.0); // sobre el riel derecho siempre cambia de pagina
+        unsafe { tr.mensaje(WM_MOUSEWHEEL, ((-120i16) as u16 as usize) << 16, 0) };
+        assert_eq!(tr.pagina, P_CONTROLES);
+        // Un aviso rapido nunca debe pisar un recordatorio/temporizador importante.
+        let mut av = de_muestra(P_CONTROLES);
+        av.abierta = false;
+        unsafe {
+            av.avisar(I_AVISO, 0, "Recordatorio".into(), "Texto".into());
+            av.avisar_rapido(I_MICRO, 1, "Micro".into(), "Abierto".into());
+        }
+        assert_eq!(av.pasajero.as_ref().and_then(|q| q.texto.as_ref()).map(|t| t.0.as_str()), Some("Recordatorio"));
     }
 }

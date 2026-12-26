@@ -446,6 +446,21 @@ impl Lienzo {
         self.icono_de(k, x, y, 20.0, c);
     }
 
+    /// Dibuja un icono con la plantilla en `base` y lo llena de abajo arriba en `lleno` segun `nivel` (0.0 a 1.0).
+    pub fn icono_nivel(&mut self, k: u8, x: f64, y: f64, tam: f64, base: Color, lleno: Color, nivel: f64) {
+        self.icono_de(k, x, y, tam, base);
+        let k_nivel = nivel.clamp(0.0, 1.0);
+        if !(k_nivel > 0.0) {
+            return;
+        }
+        let antes = self.corte;
+        let alto = (tam * k_nivel).max(1.0);
+        let r = self.rect_win(x - 1.0, y + tam - alto, tam + 2.0, alto + 1.0);
+        self.corte = (antes.0.max(r.left), antes.1.max(r.top), antes.2.min(r.right), antes.3.min(r.bottom));
+        self.icono_de(k, x, y, tam, lleno);
+        self.corte = antes;
+    }
+
     /// El mismo icono en una caja de `tam` x `tam`. Va con volumen: luz de arriba abajo, un filo claro en el borde superior y
     /// la sombra de cada capa sobre la de detras, que la separa sin perder nitidez en tamanos pequenos.
     pub fn icono_de(&mut self, k: u8, x: f64, y: f64, tam: f64, c: Color) {

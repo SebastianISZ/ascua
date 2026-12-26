@@ -127,6 +127,11 @@ unsafe fn poner_al_dia(micros: &[(String, Com, Com)], e: &mut Silencio) -> Vec<(
 /// Estado de ahora. Con todo en silencio calla tambien a la aplicacion que acaba de abrir el microfono: hay microfonos USB
 /// que no hacen caso del silencio general. Al volver a abrirlo (tambien desde Windows) le devuelve la voz.
 pub unsafe fn repasar(dispositivos: &Com, nombres: &mut Nombres) -> (bool, Vec<Canal>) {
+    let (_, mudo, v) = repasar_con(dispositivos, nombres, &mut SILENCIO.lock().unwrap_or_else(|e| e.into_inner()));
+    (mudo, v)
+}
+
+unsafe fn repasar_estado(dispositivos: &Com, nombres: &mut Nombres) -> (bool, bool, Vec<Canal>) {
     repasar_con(dispositivos, nombres, &mut SILENCIO.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -136,8 +141,9 @@ fn sordas(completa: bool, calladas: &[bool]) -> bool {
     completa && !calladas.is_empty() && calladas.iter().all(|c| *c)
 }
 
-unsafe fn repasar_con(dispositivos: &Com, nombres: &mut Nombres, e: &mut Silencio) -> (bool, Vec<Canal>) {
+unsafe fn repasar_con(dispositivos: &Com, nombres: &mut Nombres, e: &mut Silencio) -> (bool, bool, Vec<Canal>) {
     let micros = todos(dispositivos);
+    let hay = !micros.is_empty();
     let ahora = poner_al_dia(&micros, e);
     let (mudo, (mut v, completa)) = (apagados(&ahora), usos(&micros, true, nombres));
     let pedido = e.cerrados.is_some();
@@ -157,7 +163,7 @@ unsafe fn repasar_con(dispositivos: &Com, nombres: &mut Nombres, e: &mut Silenci
         }
     }
     let sesiones: Vec<bool> = if pedido && !mudo { v.iter().flat_map(|c| &c.sesiones).map(|s| leer_i32(s, 6) == Some(1)).collect() } else { Vec::new() };
-    (mudo || sordas(completa, &sesiones), v)
+    (hay, mudo || sordas(completa, &sesiones), v)
 }
 
 /// Silencia todos los microfonos o los abre: lo que diga `cerrar` o, sin el, lo contrario de lo que se muestra. Devuelve si quedaron en silencio; None si no hay ninguno.
@@ -168,7 +174,7 @@ pub unsafe fn alternar_en(dispositivos: &Com, nombres: &mut Nombres, cerrar: Opt
         return None;
     }
     // Lo que se muestra manda: si pone que se oye, pulsar solo puede silenciar.
-    let cerrar = cerrar.unwrap_or_else(|| !repasar_con(dispositivos, nombres, &mut e).0);
+    let cerrar = cerrar.unwrap_or_else(|| !repasar_con(dispositivos, nombres, &mut e).1);
     let ahora: Vec<(String, bool)> = poner_al_dia(&v, &mut e).into_iter().map(|m| (m.0, m.1 == Some(true))).collect();
     let recordar = (cerrar && e.cerrados.is_some()).then(|| e.previos.clone());
     let nuevo = repartir(cerrar, &ahora, &mut e.previos);
@@ -239,9 +245,9 @@ impl Uso {
     }
 }
 
-const REPASO_MS: u64 = 2000;
+const REPASO_MS: u64 = 500;
 
-/// Mira cada dos segundos quien usa el microfono, en su propio hilo. No se puede esperar un aviso: Windows solo avisa por
+/// Mira cada medio segundo quien usa el microfono, en su propio hilo. No se puede esperar un aviso: Windows solo avisa por
 /// dispositivo y sesion, y el registro donde lo apuntaba dejo de actualizarse en Windows 11 (compilacion 26300).
 pub struct Vigia {
     pedir: Sender<()>,
@@ -259,8 +265,7 @@ impl Vigia {
             let Some(d) = crear(&CLSID_DISPOSITIVOS, &IID_DISPOSITIVOS, 23) else { return };
             let mut nombres = HashMap::new();
             loop {
-                let hay = !todos(&d).is_empty();
-                let (mudo, v) = repasar(&d, &mut nombres);
+                let (hay, mudo, v) = repasar_estado(&d, &mut nombres);
                 if v.is_empty() {
                     nombres.clear(); // Windows reutiliza los numeros de proceso
                 }

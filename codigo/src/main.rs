@@ -1082,6 +1082,7 @@ unsafe fn ocultar_flyout(e: &mut Estado) {
         if IsWindowVisible(v.hwnd) != 0 {
             ShowWindow(v.hwnd, SW_HIDE);
             v.cierre_ms = GetTickCount64();
+            v.rebote = true;
         }
     }
 }
@@ -1188,20 +1189,32 @@ unsafe fn alternar_mezclador(x: Option<i32>, vista: u32) {
         if m.visible() {
             return if m.vista() == vista { m.ocultar() } else { m.poner_vista(vista) };
         }
-        if GetTickCount64().saturating_sub(m.cierre_ms) < 300 {
-            return; // el clic que lo cerro al perder el foco no debe reabrirlo
+        // Solo ignora el primer clic de cierre en el mismo icono tras WM_ACTIVATE; cambiar de icono o volver a pulsar reabre al instante.
+        if x.is_none() && m.vista() == vista && std::mem::replace(&mut m.rebote, false) && GetTickCount64().saturating_sub(m.cierre_ms) < 200 {
+            return;
         }
     }
-    drop(e.mezclador.take());
     // Bajar el volumen suele hacer falta justo cuando un juego ocupa el procesador: abierto, responde con prioridad normal.
     prioridad(true);
     let mut p = POINT::default();
     GetCursorPos(&mut p);
     p.x = x.unwrap_or(p.x);
     let a = area_libre(e);
+    let abajo = barra_abajo();
     // Abierto desde el desplegable, este sigue a la vista: que no salga en el vidrio.
     let fly = e.flyout.as_ref().map_or(null_mut(), |v| v.hwnd);
-    let nuevo = |e: &Estado| mezclador::Mezclador::nuevo(&e.clase_gui, e.hinst, e.esc, &a, p.x, barra_abajo(), vista);
+    if let Some(mut m) = e.mezclador.take() {
+        if cristal::sin(&[fly], || m.preparar_reapertura(&a, p.x, abajo, vista)).is_none() {
+            ocultar_flyout(e);
+            m.preparar_reapertura(&a, p.x, abajo, vista);
+        }
+        e.mezclador = Some(m);
+        if let Some(m) = e.mezclador.as_ref() {
+            m.mostrarse();
+        }
+        return;
+    }
+    let nuevo = |e: &Estado| mezclador::Mezclador::nuevo(&e.clase_gui, e.hinst, e.esc, &a, p.x, abajo, vista);
     e.mezclador = match cristal::sin(&[fly], || nuevo(e)) {
         Some(m) => m,
         None => {
@@ -1220,16 +1233,18 @@ unsafe fn alternar_flyout() {
         let esc = e.esc.min((a.bottom - a.top) as f64 / (gestion::FLY_ALTO + 16) as f64);
         e.flyout = Ventana::nueva(&e.clase_gui, e.hinst, false, esc);
     }
-    let (visible, cierre) = match e.flyout.as_ref() {
-        Some(v) => (IsWindowVisible(v.hwnd) != 0, v.cierre_ms),
+    let visible = match e.flyout.as_ref() {
+        Some(v) => IsWindowVisible(v.hwnd) != 0,
         None => return,
     };
     if visible {
         ocultar_flyout(e);
         return;
     }
-    if GetTickCount64().saturating_sub(cierre) < 300 {
-        return; // el clic que cerro el desplegable al perder el foco no debe reabrirlo
+    if let Some(v) = e.flyout.as_mut() {
+        if std::mem::replace(&mut v.rebote, false) && GetTickCount64().saturating_sub(v.cierre_ms) < 200 {
+            return; // solo ignora el primer clic de cierre que llega detras de WM_ACTIVATE
+        }
     }
     let mut p = POINT::default();
     GetCursorPos(&mut p);
@@ -1774,7 +1789,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             0
         }
         MSG_ICONOS => {
-            if let Some((n, (h, _))) = estado().and_then(|e| e.iconos.as_mut()).filter(|n| n.ritmo > 0).zip(recorte::barra()) {
+            if let Some((n, (h, _))) = estado().and_then(|e| e.iconos.as_mut()).filter(|n| n.ritmo > 0).zip(recorte::barra().filter(|_| !cubierta::pantalla_completa())) {
                 n.presentar(h);
             }
             0

@@ -172,6 +172,7 @@ pub struct Ventana {
     pub hover: Option<Accion>,
     pub rastreando: bool,
     pub cierre_ms: u64,
+    pub rebote: bool,
     pub esc: f64,
     /// Lo ultimo dibujado de forma completa: si no cambia, solo se repinta lo vivo (cifras y grafico).
     pub clave: Option<(Config, Contexto, Option<Accion>, bool, String)>,
@@ -1094,7 +1095,7 @@ impl Ventana {
         if hwnd.is_null() {
             return None;
         }
-        Some(Ventana { hwnd, gestion, l, zonas: Vec::new(), hover: None, rastreando: false, cierre_ms: 0, esc, clave: None, pagina: 0, teclado: false, raton: (i32::MIN, i32::MIN), fondos: Vec::new(), cristal: None, foto_ms: 0, tinte: 0 })
+        Some(Ventana { hwnd, gestion, l, zonas: Vec::new(), hover: None, rastreando: false, cierre_ms: 0, rebote: false, esc, clave: None, pagina: 0, teclado: false, raton: (i32::MIN, i32::MIN), fondos: Vec::new(), cristal: None, foto_ms: 0, tinte: 0 })
     }
 
     /// Renueva el vidrio con lo que hay ahora detras de la ventana, puesta en `x, y`. No salen en la foto ni ella ni `otras`.
