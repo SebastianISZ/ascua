@@ -1,0 +1,24 @@
+[package]
+name = "ascua_tap"
+version = "1.1.14"
+edition = "2021"
+authors = ["Ryu"]
+publish = false
+description = "Modulo TAP XAML de solo lectura para diagnostico y personalizacion segura de Windows 11"
+
+[dependencies]
+
+[lib]
+name = "ascua_tap"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ascua-tap-test"
+path = "src/bin/test_tap.rs"
+
+[profile.release]
+opt-level = 3
+lto = false
+panic = "unwind"
+strip = true

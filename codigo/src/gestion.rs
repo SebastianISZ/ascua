@@ -78,6 +78,7 @@ pub enum Accion {
     Barra(u8),
     Traslucida(u8),
     Ocultar,
+    InicioEstilo,
     Graficas,
     Bateria,
     Esquina(u8),
@@ -752,7 +753,8 @@ pub fn describir(a: Accion, cfg: &Config, ctx: &Contexto) -> (String, Tipo) {
         Accion::Tamano(i) => (par("Tamaño", NOMBRES_TAMANO[i as usize % 3]), Tipo::Opcion(cfg.tamano == i)),
         Accion::TempMax(v) => (format!("{}: {} {}", t("Temperatura alta"), t("Avisar desde"), grados(v)), Tipo::Opcion(cfg.temp_max == v)),
         Accion::DiscoMax(v) => (format!("{}: {} {}", t("Disco casi lleno"), t("Avisar desde"), por_ciento(v)), Tipo::Opcion(cfg.disco_max == v)),
-        Accion::Ocultar => (solo("Ocultar mientras no se usa"), Tipo::Interruptor(cfg.ocultar)),
+        Accion::Ocultar => (solo("Ocultar barra"), Tipo::Interruptor(cfg.ocultar)),
+        Accion::InicioEstilo => (solo("Inicio y Búsqueda"), Tipo::Interruptor(cfg.inicio_estilo)),
         Accion::Graficas => (solo("Gráfica del último minuto"), Tipo::Interruptor(cfg.graficas)),
         Accion::Bateria => (solo("Batería"), Tipo::Interruptor(cfg.bateria)),
         Accion::AvisoTemp => (solo("Temperatura alta"), Tipo::Interruptor(cfg.aviso_temp)),
@@ -828,6 +830,7 @@ pub fn numero(a: Accion) -> i32 {
         Accion::VerIsla(i) => (37, i as i32),
         Accion::Lado(i) => (38, i as i32),
         Accion::Fijar => (39, 0),
+        Accion::InicioEstilo => (40, 0),
     };
     familia << 8 | k
 }
@@ -862,7 +865,8 @@ fn pagina_barra(l: &mut Lienzo, z: &mut Vec<Zona>, cfg: &Config, ctx: &Contexto,
     }
     l.texto(CX, 451.0, "Transparencia", F_SEMI14, TEXTO(), false);
     fila(l, z, hover, (446.0, 444.0, 114.0, 34.0, 123.0), &NOMBRES_TRASLUCIDA, cfg.traslucida, Accion::Traslucida);
-    opcion(l, z, hover, (CX, 488.0, CW), 1, "Ocultar mientras no se usa", "Aparece al llevar el ratón al borde. Las ventanas usan toda la pantalla.", cfg.ocultar, None, Some(Accion::Ocultar));
+    opcion(l, z, hover, (CX, 488.0, 318.0), 1, "Ocultar barra", "Aparece al llevar el ratón al borde.", cfg.ocultar, None, Some(Accion::Ocultar));
+    opcion(l, z, hover, (CX + 330.0, 488.0, 318.0), 15, "Inicio y Búsqueda", "Vidrio traslúcido y margen.", cfg.inicio_estilo, None, Some(Accion::InicioEstilo));
     l.texto(CX, 568.0, "Si Ascua se cierra por un fallo, la barra vuelve sola a la normalidad.", F_REG12, SEC(), false);
 }
 
@@ -1346,7 +1350,7 @@ mod pruebas {
         assert!(ir(0, Accion::Esquina(0), Dir::Der) == Accion::Esquina(1) && ir(0, Accion::Esquina(0), Dir::Abajo) == Accion::Mover);
         assert!(ir(P_AVISOS, Accion::TempMax(80), Dir::Der) == Accion::TempMax(85) && ir(P_AVISOS, Accion::TempMax(80), Dir::Abajo) == Accion::AvisoDisco);
         assert!(ir(P_BARRA, Accion::Barra(2), Dir::Abajo) == Accion::Barra(6) && ir(P_BARRA, Accion::Barra(6), Dir::Abajo) == Accion::Barra(10) && matches!(ir(P_BARRA, Accion::Barra(10), Dir::Abajo), Accion::Lado(_)) && ir(P_BARRA, Accion::Lado(1), Dir::Abajo) == Accion::Traslucida(1));
-        assert!(ir(P_BARRA, Accion::Traslucida(1), Dir::Der) == Accion::Traslucida(2) && ir(P_BARRA, Accion::Traslucida(1), Dir::Abajo) == Accion::Ocultar);
+        assert!(ir(P_BARRA, Accion::Traslucida(1), Dir::Der) == Accion::Traslucida(2) && ir(P_BARRA, Accion::Traslucida(0), Dir::Abajo) == Accion::Ocultar && ir(P_BARRA, Accion::Ocultar, Dir::Der) == Accion::InicioEstilo);
     }
 
     #[test]

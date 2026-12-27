@@ -115,6 +115,9 @@ pub unsafe fn vigilar(pid: u32) {
     if mal {
         crate::recorte::recuperar(true);
         crate::barra::recuperar();
+        if crate::config::leer().inicio_estilo {
+            crate::inicio_xaml::restaurar_sync();
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 # Compilados y paquetes: se generan con construir.ps1 y empaquetar.ps1
 /codigo/target/
+/tap/target/
 /app/
 /distribucion/build/
 # Configuración personal

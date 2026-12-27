@@ -27,6 +27,7 @@ mod audio;
 mod com;
 mod disco;
 mod hwinfo;
+mod inicio_xaml;
 mod isla;
 mod islas;
 mod mezclador;
@@ -190,6 +191,7 @@ struct Estado {
     calor: [avisos::Calor; 2],
     calor_ms: u64,
     disco_ms: u64,
+    inicio_ms: u64,
     atajos: bool,
     ocupados: u8,
 }
@@ -252,6 +254,21 @@ unsafe fn reescalar(e: &mut Estado, esc: f64) {
     colocar_barra(e);
 }
 
+unsafe fn perfil_inicio(e: &Estado) -> inicio_xaml::PerfilInicio {
+    let barra_arriba = e.lado == posicion::ARRIBA;
+    let esc = e.esc.max(1.0);
+    let alto_dip = recorte::barra().map(|(_, r)| ((r.bottom - r.top) as f64 / esc).round() as i32).unwrap_or(48);
+    inicio_xaml::PerfilInicio::desde(e.cfg.traslucida, barra_arriba, alto_dip)
+}
+
+unsafe fn sincronizar_inicio(e: &Estado) {
+    if e.cfg.inicio_estilo {
+        inicio_xaml::aplicar_async(perfil_inicio(e));
+    } else if inicio_xaml::estuvo_activo() {
+        inicio_xaml::restaurar_async();
+    }
+}
+
 /// Devuelve a la barra su forma, color y transparencia sin esperar a que algo cambie.
 unsafe fn reaplicar_barra(e: &mut Estado) {
     barra::aplicar(e.modo());
@@ -261,6 +278,9 @@ unsafe fn reaplicar_barra(e: &mut Estado) {
     }
     colocar_barra(e);
     recorte::rescatar(GetForegroundWindow());
+    if e.cfg.inicio_estilo {
+        inicio_xaml::aplicar_async(perfil_inicio(e));
+    }
 }
 
 /// Lo que muestra el panel con estos ajustes, la escala a la que cabe en su pantalla y donde queda.
@@ -376,7 +396,7 @@ unsafe fn ajustar_islas(e: &mut Estado) {
         KillTimer(e.hwnd, RELOJ_ICONOS);
         e.iconos = (e.cfg.traslucida > 0).then(|| nitidez::Nitidez::nueva(&w(CLASE_BORDE), e.hinst, e.hwnd, MSG_ICONOS));
     }
-    let tocada = barra::recortada(e.modo()) || e.cfg.traslucida > 0 || e.oculta.is_some();
+    let tocada = barra::recortada(e.modo()) || e.cfg.traslucida > 0 || e.oculta.is_some() || e.cfg.inicio_estilo;
     e.guardia.ajustar(tocada);
     if !barra::recortada(e.modo()) && e.oculta.is_none() {
         recorte::restaurar();
@@ -816,6 +836,10 @@ unsafe fn tick() {
     // Las ventanas de interfaz solo existen mientras se ven: al ocultarse se destruyen y devuelven su memoria.
     let ahora = GetTickCount64();
     let esc = escala_de(dpi_de_la_barra());
+    if e.cfg.inicio_estilo && ahora.saturating_sub(e.inicio_ms) >= 5000 {
+        e.inicio_ms = ahora;
+        inicio_xaml::sincronizar_si_reinicio(perfil_inicio(e));
+    }
     if recorte::barra().is_some() && (esc - e.esc).abs() > 0.001 {
         reescalar(e, esc);
     }
@@ -979,6 +1003,7 @@ unsafe fn renovar(antes: Config) {
     barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
     ajustar_islas(e);
     colocar_barra(e);
+    sincronizar_inicio(e);
     e.lector.cebar(e.cfg.secciones());
     colocar_panel(e);
     for v in [e.gestion.as_mut(), e.flyout.as_mut()].into_iter().flatten() {
@@ -1494,6 +1519,9 @@ unsafe fn aplicar(a: Accion) {
             barra::opacidad(i, barra::recortada(e.modo()));
             ajustar_islas(e);
             colocar_barra(e);
+            if e.cfg.inicio_estilo {
+                inicio_xaml::aplicar_async(perfil_inicio(e));
+            }
             refrescar_gui(e);
         }
         Accion::Ocultar => {
@@ -1502,6 +1530,14 @@ unsafe fn aplicar(a: Accion) {
             config::guardar(&e.cfg);
             ajustar_islas(e);
             colocar_barra(e);
+            refrescar_gui(e);
+        }
+        Accion::InicioEstilo => {
+            let Some(e) = estado() else { return };
+            e.cfg.inicio_estilo = !e.cfg.inicio_estilo;
+            config::guardar(&e.cfg);
+            sincronizar_inicio(e);
+            ajustar_islas(e);
             refrescar_gui(e);
         }
         Accion::Pagina(p) => {
@@ -1958,6 +1994,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         WM_CLOSE => {
             barra::restaurar();
+            if inicio_xaml::estuvo_activo() {
+                inicio_xaml::restaurar_sync();
+            }
             if let Some(e) = estado() {
                 UnhookWinEvent(e.gancho);
                 e.islas = None;
@@ -2332,6 +2371,9 @@ fn main() {
         std::panic::set_hook(Box::new(|_| {
             recorte::restaurar();
             barra::restaurar();
+            if inicio_xaml::estuvo_activo() {
+                inicio_xaml::restaurar_en_panico();
+            }
         }));
         let clase_borde = w(CLASE_BORDE);
         wc.lpfnWndProc = Some(proc_borde);
@@ -2432,6 +2474,7 @@ fn main() {
             calor: Default::default(),
             calor_ms: 0,
             disco_ms: 0,
+            inicio_ms: GetTickCount64(),
             atajos: false,
             ocupados: 0,
         });
@@ -2446,6 +2489,11 @@ fn main() {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         } else if let Some(e) = estado() {
             e.congelado = true;
+        }
+        if let Some(e) = estado() {
+            if e.cfg.inicio_estilo {
+                inicio_xaml::aplicar_async(perfil_inicio(e));
+            }
         }
         SetTimer(hwnd, 1, if cfg.v[config::MIRADOR] { TIC_NORMAL } else { TIC_CONGELADO }, null_mut());
         if arg.as_deref() == Some("--gestion") {

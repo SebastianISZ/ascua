@@ -12,7 +12,7 @@ use std::ptr::{null, null_mut};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DESINSTALADOR: &str = "desinstalar.exe";
 /// Lo que lleva dentro el instalador (recurso 1, 2, ...). El desinstalador es el mismo programa sin nada dentro.
-pub const ARCHIVOS: [&str; 6] = ["ascua.exe", "ascua-placa.exe", DESINSTALADOR, "LEEME.txt", "LICENCIA.txt", "LICENCIAS-DE-TERCEROS.txt"];
+pub const ARCHIVOS: [&str; 7] = ["ascua.exe", "ascua-placa.exe", "ascua_tap.dll", DESINSTALADOR, "LEEME.txt", "LICENCIA.txt", "LICENCIAS-DE-TERCEROS.txt"];
 /// Archivos de versiones anteriores que ya no se usan.
 const VIEJOS: [&str; 1] = ["desinstalar.ps1"];
 const TAREA: &str = "Ascua sensores";
@@ -567,6 +567,7 @@ pub fn retirar_de_la_persona(dir: &Path, ajustes: bool) {
     }
     if let Some(d) = conocida(0x1C).filter(|_| ajustes) {
         _ = std::fs::remove_file(d.join("Ascua\\ascua.cfg"));
+        _ = std::fs::remove_dir_all(d.join("Ascua\\tap"));
         _ = std::fs::remove_dir(d.join("Ascua")); // solo si queda vacia
     }
 }

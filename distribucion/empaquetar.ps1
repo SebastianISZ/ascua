@@ -17,6 +17,8 @@ foreach ($n in 'ascua.exe', 'ascua-placa.exe') {
     if ((Get-FileHash "$raiz\app\$n").Hash -ne (Get-FileHash "$codigo\target\release\$n").Hash) { throw "$n de app no coincide con el compilado: ejecuta construir.ps1" }
     Copy-Item "$raiz\app\$n" $dir
 }
+if ((Get-FileHash "$raiz\app\ascua_tap.dll").Hash -ne (Get-FileHash "$raiz\tap\target\release\ascua_tap.dll").Hash) { throw "ascua_tap.dll de app no coincide con la compilada: ejecuta construir.ps1" }
+Copy-Item "$raiz\app\ascua_tap.dll" $dir
 # El instalador sin archivos dentro es el desinstalador.
 $base = "$codigo\target\release\ascua-instalar.exe"
 Copy-Item $base "$dir\desinstalar.exe"
@@ -25,10 +27,10 @@ $textos = @{ 'LEEME.txt' = "$PSScriptRoot\LEEME.txt"; 'LICENCIA.txt' = "$raiz\LI
 foreach ($n in $textos.Keys) {
     [IO.File]::WriteAllText("$dir\$n", [IO.File]::ReadAllText($textos[$n]).Replace("`r`n", "`n").Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
 }
-& "$PSScriptRoot\firma.ps1" -Archivos "$dir\ascua.exe", "$dir\ascua-placa.exe", "$dir\desinstalar.exe"
+& "$PSScriptRoot\firma.ps1" -Archivos "$dir\ascua.exe", "$dir\ascua-placa.exe", "$dir\ascua_tap.dll", "$dir\desinstalar.exe"
 
 # Mismo orden que ARCHIVOS en codigo\src\instalacion.rs.
-$lista = 'ascua.exe', 'ascua-placa.exe', 'desinstalar.exe', 'LEEME.txt', 'LICENCIA.txt', 'LICENCIAS-DE-TERCEROS.txt'
+$lista = 'ascua.exe', 'ascua-placa.exe', 'ascua_tap.dll', 'desinstalar.exe', 'LEEME.txt', 'LICENCIA.txt', 'LICENCIAS-DE-TERCEROS.txt'
 $setup = "$sal\Ascua-Setup.exe"
 Copy-Item $base $setup
 & "$codigo\incrustar.ps1" -Exe $setup -Ico "$codigo\recursos\ascua.ico" -Version $version -Descripcion 'Ascua' -Manifiesto -Archivos ($lista | ForEach-Object { "$dir\$_" })
