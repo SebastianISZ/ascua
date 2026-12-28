@@ -175,6 +175,11 @@ fn destapar(v: &RECT, barra: &RECT, area: &RECT, llena: bool) -> Option<(i32, i3
         return None;
     }
     let nueva = if llena {
+        // Si el centro de la ventana maximizada cae en otro monitor (el marco de 8 px puede rozar el borde), no se toca.
+        let centro = (v.top + v.bottom) / 2;
+        if centro < area.top.min(barra.top) || centro >= area.bottom.max(barra.bottom) {
+            return None;
+        }
         let m = (area.left - v.left).clamp(0, 40); // el marco de una maximizada sobresale igual por los cuatro lados
         (area.top - m, area.bottom + m)
     } else if arriba(barra) {
@@ -202,9 +207,10 @@ unsafe fn de_programa(h: HWND, v: &mut RECT) -> bool {
         return false;
     }
     let (marco, titulo) = (e & WS_THICKFRAME != 0, e & WS_CAPTION == WS_CAPTION);
-    let completa = v.left <= 0 && v.top <= 0 && v.right >= GetSystemMetrics(0) && v.bottom >= GetSystemMetrics(1);
-    let centro = (v.top + v.bottom) / 2; // en otra pantalla, encima o debajo de esta, la barra no le afecta
-    (marco || titulo && !completa) && centro > 0 && centro < GetSystemMetrics(1)
+    let (an, al) = (GetSystemMetrics(0), GetSystemMetrics(1));
+    let completa = v.left <= 0 && v.top <= 0 && v.right >= an && v.bottom >= al;
+    let (cx, cy) = ((v.left + v.right) / 2, (v.top + v.bottom) / 2); // en otra pantalla (horizontal o vertical), la barra no le afecta
+    (marco || titulo && !completa) && cx > 0 && cx < an && cy > 0 && cy < al
 }
 
 /// Pone la ventana `h`, que ocupa `v` (ya tumbada), entre `t` y `b`.
@@ -346,6 +352,8 @@ mod pruebas {
         // Una ventana bajo la barra izquierda sale a la derecha de ella.
         let (barra, area) = (tumbar(izq, true), tumbar(r(48, 0, 1920, 1032), true));
         assert_eq!(destapar(&tumbar(r(0, 100, 900, 700), true), &barra, &area, false), Some((48, 948)));
+        // Una ventana maximizada en un monitor secundario a la derecha (x=1912..3848) NO se toca.
+        assert_eq!(destapar(&tumbar(r(1912, -8, 3848, 1088), true), &barra, &area, true), None);
         assert_eq!(limites(&tumbar(r(48, 0, 1920, 1080), true), &barra, 1920, true), (0, 1920));
     }
 

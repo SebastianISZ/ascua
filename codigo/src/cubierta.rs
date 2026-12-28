@@ -52,11 +52,12 @@ pub unsafe fn panel_tapado(propia: HWND, r: RECT) -> bool {
 pub unsafe fn pantalla_completa() -> bool {
     let mut estado: i32 = 5;
     if SHQueryUserNotificationState(&mut estado) == 0 {
-        // Con la barra oculta, una ventana maximizada normal llena la pantalla y Windows puede contarla como completa.
+        // Con la barra oculta, una ventana maximizada normal (o un editor 3D como Roblox Studio / TeamViewer)
+        // llena la pantalla y Windows puede reportar estado 2 o 3; si tiene barra de titulo o marco, no es pantalla completa.
         let h = GetForegroundWindow();
-        let maximizada = estado == 2 && IsZoomed(h) != 0 && {
+        let maximizada = matches!(estado, 2 | 3) && IsZoomed(h) != 0 && {
             let e = GetWindowLongW(h, GWL_STYLE) as u32;
-            e & WS_CAPTION == WS_CAPTION || e & WS_THICKFRAME != 0 // hay programas que dibujan su propia barra de titulo
+            e & WS_CAPTION == WS_CAPTION || e & WS_THICKFRAME != 0
         };
         matches!(estado, 1 | 2 | 3 | 4 | 7) && !maximizada
     } else {

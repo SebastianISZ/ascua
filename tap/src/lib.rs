@@ -443,10 +443,11 @@ unsafe extern "system" fn tap_set_site(this: *mut c_void, site: *mut c_void) -> 
                                     let _ = vts_unadvise(self.vts_p, puntero_cb(self.tap_p));
                                 }
                                 com_release(self.vts_p);
-                                tap_release(self.tap_p as *mut c_void);
+                                // CoUninitialize antes de tap_release: mantiene OBJETOS_VIVOS > 0 mientras COM limpia el hilo.
                                 if self.co_ok {
                                     CoUninitialize();
                                 }
+                                tap_release(self.tap_p as *mut c_void);
                             }
                         }
                     }
@@ -556,7 +557,7 @@ unsafe fn aplicar_orden(
                         ("CornerRadius", "Windows.UI.Xaml.CornerRadius", &orden.radio, false),
                         ("Opacity", "Windows.Foundation.Double", &orden.op_borde, false),
                     ],
-                    "RootGrid" if es_busqueda || orden.accion == Accion::Restaurar => {
+                    "RootGrid" if es_busqueda => {
                         vec![("Margin", "Windows.UI.Xaml.Thickness", &margen_str, orden.margen_top == 0)]
                     }
                     "AppBorder" => vec![

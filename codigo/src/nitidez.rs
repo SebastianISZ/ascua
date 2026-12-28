@@ -43,6 +43,7 @@ pub struct Nitidez {
     visible: bool,
     /// Donde esta la imagen que ya tiene la ventana.
     puesta: Option<Sitio>,
+    foto_ui: Option<Foto>,
     pub ritmo: u32,
     vivo_hasta: u64,
     ronda: u32,
@@ -86,7 +87,7 @@ impl Nitidez {
                 PostMessageW(avisar as HWND, msg, 0, 0);
             }
         });
-        Nitidez { hwnd, tx, ultimo, capa, visible: false, puesta: None, ritmo: 0, vivo_hasta: 0, ronda: 0 }
+        Nitidez { hwnd, tx, ultimo, capa, visible: false, puesta: None, foto_ui: None, ritmo: 0, vivo_hasta: 0, ronda: 0 }
     }
 
     /// Algo se mueve en la barra: durante un momento se mira a menudo.
@@ -140,6 +141,11 @@ impl Nitidez {
         }
     }
 
+    /// Quita cualquier recorte de animacion pendiente (al desactivar Ocultar barra en estilos continuos).
+    pub unsafe fn sin_recorte(&self) {
+        SetWindowRgn(self.hwnd, null_mut(), 1);
+    }
+
     pub unsafe fn ocultar(&mut self) {
         if std::mem::replace(&mut self.visible, false) {
             ShowWindow(self.hwnd, SW_HIDE);
@@ -166,7 +172,10 @@ impl Nitidez {
             return self.ocultar();
         }
         let (ancho, alto) = (c.sitio.2 - c.sitio.0, c.sitio.3 - c.sitio.1);
-        let Some(f) = Foto::nueva(ancho, alto) else { return self.ocultar() };
+        if self.foto_ui.as_ref().map_or(true, |f| (f.ancho, f.alto) != (ancho, alto)) {
+            self.foto_ui = Foto::nueva(ancho, alto);
+        }
+        let Some(f) = self.foto_ui.as_ref() else { return self.ocultar() };
         let esperado = (ancho as usize).checked_mul(alto as usize);
         if esperado != Some(c.px.len()) {
             return self.ocultar();

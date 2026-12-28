@@ -4,7 +4,7 @@
 //! Medido contra HWiNFO en un Ryzen 5 5600GT (60 muestras): sigue la media de los nucleos (error medio 3,5 C),
 //! no la Tctl, que marca de 13 a 17 C mas. Por eso el panel la rotula "nucleos".
 
-use crate::win::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use crate::win::{FreeLibrary, GetProcAddress, LoadLibraryExW, HANDLE, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use std::ffi::c_void;
 
 const SENSORES: usize = 256;
@@ -26,6 +26,7 @@ struct Registro {
 
 type Reservar = unsafe extern "system" fn(i32) -> *mut c_void;
 type Crear = unsafe extern "system" fn(Reservar, i32, *mut *mut c_void) -> i32;
+type Destruir = unsafe extern "system" fn(*mut c_void) -> i32;
 type Consultar = unsafe extern "system" fn(*mut c_void, i32, *mut Registro) -> i32;
 
 extern "C" {
@@ -37,14 +38,32 @@ unsafe extern "system" fn reservar(n: i32) -> *mut c_void {
 }
 
 pub struct Amd {
+    dll: HANDLE,
     contexto: *mut c_void,
+    destruir: Option<Destruir>,
     consultar: Consultar,
     adaptador: i32,
 }
 
+impl Drop for Amd {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.contexto.is_null() {
+                if let Some(d) = self.destruir {
+                    let _ = d(self.contexto);
+                }
+                self.contexto = std::ptr::null_mut();
+            }
+            if !self.dll.is_null() {
+                FreeLibrary(self.dll);
+                self.dll = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
 impl Amd {
     /// None si el equipo no tiene el controlador de AMD o su grafica no informa la temperatura del procesador.
-    /// El contexto vive lo que el proceso: se abre una sola vez.
     pub fn abrir() -> Option<Amd> {
         unsafe {
             let dll: Vec<u16> = "atiadlxx.dll\0".encode_utf16().collect();
@@ -53,20 +72,29 @@ impl Amd {
                 return None;
             }
             let crear = GetProcAddress(h, b"ADL2_Main_Control_Create\0".as_ptr());
+            let destruir = GetProcAddress(h, b"ADL2_Main_Control_Destroy\0".as_ptr());
             let consultar = GetProcAddress(h, b"ADL2_New_QueryPMLogData_Get\0".as_ptr());
             if crear.is_null() || consultar.is_null() {
+                FreeLibrary(h);
                 return None;
             }
             let crear: Crear = std::mem::transmute(crear);
-            let mut amd = Amd { contexto: std::ptr::null_mut(), consultar: std::mem::transmute(consultar), adaptador: 0 };
+            let destruir: Option<Destruir> = (!destruir.is_null()).then(|| std::mem::transmute(destruir));
+            let mut amd = Amd {
+                dll: h,
+                contexto: std::ptr::null_mut(),
+                destruir,
+                consultar: std::mem::transmute(consultar),
+                adaptador: 0,
+            };
             if crear(reservar, 1, &mut amd.contexto) != 0 {
-                return None;
+                return None; // Drop libera `dll`
             }
             // Una misma grafica aparece como varios adaptadores (uno por salida): sirve el primero que responda.
             amd.adaptador = (0..32).find(|a| {
                 amd.adaptador = *a;
                 amd.temperatura() > 0.0
-            })?;
+            })?; // Si no responde ninguno, Drop destruye `contexto` y libera `dll`
             Some(amd)
         }
     }

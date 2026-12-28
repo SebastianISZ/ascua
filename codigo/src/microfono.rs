@@ -191,7 +191,7 @@ pub unsafe fn alternar_en(dispositivos: &Com, nombres: &mut Nombres, cerrar: Opt
             c.iter_mut().for_each(|c| c.silenciar(false));
         }
     }
-    Some(repasar_con(dispositivos, nombres, &mut e).0) // lo que quedo de verdad
+    Some(repasar_con(dispositivos, nombres, &mut e).1) // lo que quedo de verdad (mudo)
 }
 
 /// true si Ascua mantiene el silencio general: hay que seguir mirando por si se conecta otro microfono.

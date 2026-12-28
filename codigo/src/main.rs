@@ -99,8 +99,10 @@ const MSG_MICRO: u32 = WM_APP + 6;
 const _: () = assert!(volumen::CAMBIO != MSG_ICONOS && volumen::CAMBIO != MSG_MICRO && volumen::CAMBIO > MSG_ISLAS);
 /// Tras abrir o cerrar un programa la barra se anima: se relee unas cuantas veces seguidas y se para.
 const RELOJ_ISLAS: usize = 2;
-const RAFAGA_MS: u32 = 250;
-const RAFAGA: u8 = 3;
+const RAFAGA_MS: u32 = 200;
+const RAFAGA: u8 = 5;
+const ASOMAR_RAFAGA: u8 = 2;
+const ASOMAR_RAFAGA_MS: u32 = 220;
 /// Barra oculta: espera en el borde, vigia mientras asoma y cuadros de la animacion.
 const RELOJ_BORDE: usize = 3;
 const RELOJ_VIGIA: usize = 4;
@@ -275,6 +277,10 @@ unsafe fn reaplicar_barra(e: &mut Estado) {
     barra::opacidad(e.cfg.traslucida, barra::recortada(e.modo()));
     if let Some(i) = e.islas.as_ref() {
         i.pedir();
+        if e.rafaga < ASOMAR_RAFAGA {
+            e.rafaga = ASOMAR_RAFAGA;
+            SetTimer(e.hwnd, RELOJ_ISLAS, ASOMAR_RAFAGA_MS, null_mut());
+        }
     }
     colocar_barra(e);
     recorte::rescatar(GetForegroundWindow());
@@ -375,6 +381,7 @@ unsafe fn ajustar_islas(e: &mut Estado) {
     } else if !quiere && e.islas.is_some() {
         DeregisterShellHookWindow(e.hwnd);
         KillTimer(e.hwnd, RELOJ_ISLAS);
+        e.rafaga = 0;
         e.islas = None;
     }
     if e.esconde() && e.oculta.is_none() {
@@ -387,6 +394,9 @@ unsafe fn ajustar_islas(e: &mut Estado) {
             KillTimer(e.hwnd, r);
         }
         e.oculta = None;
+        if let Some(n) = e.iconos.as_ref() {
+            n.sin_recorte();
+        }
         recorte::restaurar(); // y colocar_barra vuelve a poner las islas si tocan
     }
     if barra::recortada(e.modo()) != e.filo.is_some() {
@@ -415,6 +425,10 @@ unsafe fn asomar(e: &mut Estado) {
     GetAsyncKeyState(1); // los clics de antes no cuentan
     if let Some(i) = e.islas.as_ref() {
         i.pedir();
+        if e.rafaga < ASOMAR_RAFAGA {
+            e.rafaga = ASOMAR_RAFAGA;
+            SetTimer(e.hwnd, RELOJ_ISLAS, ASOMAR_RAFAGA_MS, null_mut());
+        }
     }
     if let Some((h, _)) = recorte::barra() {
         // Windows la manda detras si creyo que habia una aplicacion a pantalla completa.
@@ -449,6 +463,9 @@ unsafe extern "system" fn ventana_activa(_: HANDLE, _: u32, h: HWND, _: i32, _: 
             asomar(e);
         }
         colocar_barra(e); // actualiza COPIA y recorte antes de aplicar el efecto: sin parpadeo al abrir Inicio
+        if let Some(o) = e.oculta.as_ref() {
+            o.reafirmar_zona();
+        }
         if es_inicio && GetTickCount64() >= e.mudanza {
             barra::aplicar(e.modo());
         }
@@ -496,6 +513,9 @@ unsafe fn formar_barra(e: &mut Estado) {
     }
     if !barra::recortada(e.modo()) && e.oculta.is_none() {
         e.bloques.clear();
+        if let Some(n) = e.iconos.as_ref() {
+            n.sin_recorte();
+        }
         if e.iconos.is_some() {
             cuidar_iconos(e, recorte::barra().filter(|_| !cubierta::pantalla_completa()));
         }
@@ -836,7 +856,7 @@ unsafe fn tick() {
     // Las ventanas de interfaz solo existen mientras se ven: al ocultarse se destruyen y devuelven su memoria.
     let ahora = GetTickCount64();
     let esc = escala_de(dpi_de_la_barra());
-    if e.cfg.inicio_estilo && ahora.saturating_sub(e.inicio_ms) >= 5000 {
+    if e.cfg.inicio_estilo && ahora.saturating_sub(e.inicio_ms) >= 15_000 {
         e.inicio_ms = ahora;
         inicio_xaml::sincronizar_si_reinicio(perfil_inicio(e));
     }
@@ -1470,6 +1490,8 @@ unsafe fn aplicar(a: Accion) {
             tema::releer();
             tema::refrescar();
             e.pintor.invalidar();
+            mostrar_volumen(e);
+            mostrar_micro(e);
             if let Some(v) = e.gestion.as_mut() {
                 v.clave = None;
             }
@@ -1507,6 +1529,8 @@ unsafe fn aplicar(a: Accion) {
             barra::aplicar(e.modo());
             ajustar_islas(e);
             colocar_barra(e);
+            mostrar_volumen(e);
+            mostrar_micro(e);
             if let Some(v) = e.gestion.as_mut() {
                 v.clave = None;
             }
@@ -1519,6 +1543,8 @@ unsafe fn aplicar(a: Accion) {
             barra::opacidad(i, barra::recortada(e.modo()));
             ajustar_islas(e);
             colocar_barra(e);
+            mostrar_volumen(e);
+            mostrar_micro(e);
             if e.cfg.inicio_estilo {
                 inicio_xaml::aplicar_async(perfil_inicio(e));
             }
@@ -1721,6 +1747,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         // Aviso de Windows: ventana creada (1) o cerrada (2). Cambiar de ventana no mueve los botones.
         if m == e.msg_shell && m != 0 && e.islas.is_some() {
             if matches!(wp, 1 | 2) && e.oculta.as_ref().map_or(true, |o| !o.oculta()) {
+                if let Some(i) = e.islas.as_ref() {
+                    i.pedir();
+                }
                 e.rafaga = RAFAGA;
                 if let Some(n) = e.iconos.as_mut() {
                     n.animar();
@@ -1848,6 +1877,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         WM_TIMER if wp == RELOJ_ISLAS => {
             if let Some(e) = estado() {
+                if e.oculta.as_ref().is_some_and(|o| o.oculta()) {
+                    e.rafaga = 0;
+                    KillTimer(h, RELOJ_ISLAS);
+                    return 0;
+                }
                 e.rafaga = e.rafaga.saturating_sub(1);
                 if e.rafaga == 0 {
                     KillTimer(h, RELOJ_ISLAS);
@@ -1902,6 +1936,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
         }
         MSG_ISLAS => {
             if let Some(e) = estado() {
+                if let Some(n) = e.iconos.as_mut() {
+                    n.animar();
+                }
                 colocar_barra(e);
             }
             0
@@ -1983,9 +2020,14 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, wp: usize, lp: isize) ->
             1
         }
         WM_DISPLAYCHANGE => {
-            // Cambio de resolucion o de monitores (tambien lo provoca un juego al cambiar la resolucion): recolocar el panel.
+            // Cambio de resolucion o de monitores (tambien lo provoca un juego al cambiar la resolucion): recolocar todo.
             if let Some(e) = estado() {
                 acabar_mover(e, false);
+                e.esc = escala_de(dpi_de_la_barra());
+                if let Some(i) = e.islas.as_mut() {
+                    i.invalidar();
+                }
+                colocar_barra(e);
                 colocar_panel(e);
                 recolocar_ventanas(e);
                 colocar_isla(e);

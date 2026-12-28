@@ -154,7 +154,7 @@ fn alfa(nivel: u8, placa: bool, copia: bool) -> u8 {
 /// `clave`: nivel y, en el bit 4, si hay placa. La copia solo existe en la barra principal; las demas siguen opacas.
 unsafe fn poner_alfa(h: HWND, clave: u8) {
     let principal = h == FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
-    SetLayeredWindowAttributes(h, 0, alfa(clave & 15, clave & 16 != 0, principal && COPIA.load(Ordering::Relaxed)), 2); // LWA_ALPHA
+    SetLayeredWindowAttributes(h, 0, alfa(clave & 15, principal && clave & 16 != 0, principal && COPIA.load(Ordering::Relaxed)), 2); // LWA_ALPHA
 }
 
 /// La copia de los iconos aparecio o se quito: la transparencia la acompana en el acto y el tinte no salta al gris de Windows.

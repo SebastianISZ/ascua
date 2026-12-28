@@ -38,7 +38,7 @@ const R_PULSO: usize = 7;
 const R_TRADU: usize = 8;
 const R_TECLA: usize = 9;
 /// Ritmo ligero para detectar Bloq Mayus e idioma del teclado al instante, sin hooks globales.
-const TECLA_MS: u32 = 80;
+const TECLA_MS: u32 = 120;
 /// Pausa al escribir tras la que se traduce.
 const TRADU_MS: u32 = 600;
 const CUADRO_MS: u32 = 15;

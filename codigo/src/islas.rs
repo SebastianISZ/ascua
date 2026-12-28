@@ -7,13 +7,14 @@ use crate::uia::Vigia;
 use crate::win::*;
 use std::ptr::null_mut;
 
-const MARGEN: f64 = 8.0; // de los bordes de la pantalla
+const MARGEN: f64 = 6.0; // de los bordes de la pantalla (el primer boton de Windows 11 arranca en x=6)
 const MARGEN_AMPLIO: f64 = 12.0; // para Capsula y Arco: aire adicional en los extremos
-/// Lo que sobresale un bloque a los lados de sus botones. Con extremos redondos, lo justo para no morder la esquina del ultimo.
-const LADO: f64 = 5.0;
-const LADO_AMPLIO: f64 = 8.0;
-const PUNTA: f64 = 13.0;
+/// Lo que sobresale un bloque a los lados de sus botones. Con extremos redondos, cubre la curva para no morder el ultimo icono.
+const LADO: f64 = 7.0;
+const LADO_AMPLIO: f64 = 11.0;
+const PUNTA: f64 = 15.0;
 const UNIR: f64 = 28.0; // botones mas juntos que esto comparten bloque
+const SEPARACION_MIN: f64 = 4.0; // bloques vecinos mas cerca que esto tras expandir se fusionan en uno
 /// Repaso por si algo cambio sin aviso. Leer la barra tarda unos 27 ms: lo normal es leer solo con avisos.
 const RELECTURA_MS: u64 = 30_000;
 
@@ -38,8 +39,16 @@ fn agrupar(botones: &[(i32, i32)], ancho: i32, s: f64, borde: f64) -> Vec<(i32, 
     for u in g.iter_mut() {
         *u = ((u.0 - px(borde)).max(px(MARGEN)), (u.1 + px(borde)).min(ancho - px(MARGEN)));
     }
-    g.retain(|u| u.1 - u.0 >= px(2.0 * RADIO));
-    g
+    // Si al dar aire lateral dos bloques vecinos se tocan o solapan, se fusionan antes de descartar bloques estrechos.
+    let mut fusionados: Vec<(i32, i32)> = Vec::with_capacity(g.len());
+    for u in g {
+        match fusionados.last_mut() {
+            Some(prev) if u.0 <= prev.1 + px(SEPARACION_MIN) => prev.1 = prev.1.max(u.1),
+            _ => fusionados.push(u),
+        }
+    }
+    fusionados.retain(|u| u.1 - u.0 >= px(2.0 * RADIO));
+    fusionados
 }
 
 /// La barra como una sola pieza con el margen del estilo `modo`.
@@ -120,20 +129,42 @@ mod pruebas {
 
     #[test]
     fn la_barra_se_parte_en_tres_bloques() {
-        assert_eq!(agrupar(&reales(), 1920, 1.0, LADO), vec![(8, 163), (801, 1120), (1593, 1912)]);
+        assert_eq!(agrupar(&reales(), 1920, 1.0, LADO), vec![(6, 165), (799, 1122), (1591, 1914)]);
     }
 
     #[test]
     fn ningun_boton_queda_fuera_de_un_bloque() {
-        for (abiertos, borde) in (0..18).flat_map(|a| [(a, LADO), (a, PUNTA)]) {
+        for (abiertos, borde) in (0..18).flat_map(|a| [(a, LADO), (a, LADO_AMPLIO), (a, PUNTA)]) {
             let mut b = reales();
             b.extend((0..abiertos).map(|i| (1115 + i * 44, 1159 + i * 44)));
             let g = agrupar(&b, 1920, 1.0, borde);
             for (x0, x1) in &b {
-                let (c0, c1) = ((*x0).max(8), (*x1).min(1912));
+                let (c0, c1) = ((*x0).max(6), (*x1).min(1914));
                 assert!(c1 <= c0 || g.iter().any(|u| u.0 <= c0 && c1 <= u.1), "boton {x0}..{x1} cortado con {abiertos} programas");
             }
             assert!(g.windows(2).all(|p| p[0].1 < p[1].0), "bloques solapados con {abiertos} programas");
+        }
+    }
+
+    #[test]
+    fn bloques_cercanos_no_se_solapan_al_expandir_borde() {
+        // Dos grupos a 30 px (> UNIR=28): al expandir PUNTA=15 por cada lado se tocarian; deben fusionarse limpiamente.
+        let b = vec![(800, 844), (874, 918)];
+        let g = agrupar(&b, 1920, 1.0, PUNTA);
+        assert_eq!(g, vec![(785, 933)]);
+        assert!(g.windows(2).all(|p| p[0].1 < p[1].0));
+
+        // Boton estrecho junto al borde derecho (1910..1920) cercano al bloque anterior: se fusiona antes de filtrar ancho.
+        let borde_der = agrupar(&[(1830, 1880), (1910, 1920)], 1920, 1.0, PUNTA);
+        assert_eq!(borde_der, vec![(1815, 1914)]);
+
+        // Separacion minima mantenida tambien con escalas DPI altas.
+        for s in [1.25, 1.5, 2.0] {
+            let sep = (SEPARACION_MIN * s).round() as i32;
+            let ancho = (1920.0 * s).round() as i32;
+            let btns: Vec<(i32, i32)> = reales().into_iter().map(|(a, b)| ((a as f64 * s).round() as i32, (b as f64 * s).round() as i32)).collect();
+            let res = agrupar(&btns, ancho, s, LADO_AMPLIO);
+            assert!(res.windows(2).all(|p| p[1].0 > p[0].1 + sep), "solapado a escala {s}");
         }
     }
 
@@ -141,7 +172,7 @@ mod pruebas {
     #[test]
     fn una_barra_a_medio_colocar_no_se_recorta() {
         assert!(agrupar(&[(936, 984); 4], 1920, 1.0, LADO).is_empty());
-        assert_eq!(agrupar(&[(936, 984)], 1920, 1.0, LADO), vec![(931, 989)]);
+        assert_eq!(agrupar(&[(936, 984)], 1920, 1.0, LADO), vec![(929, 991)]);
     }
 
     #[test]

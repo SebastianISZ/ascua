@@ -191,19 +191,21 @@ impl Ocultar {
     }
 
     fn borde(&self, p: &POINT, r: &RECT) -> bool {
+        const FRANJA: i32 = 1;
         match (vertical(r), arriba(r)) {
-            (false, true) => p.y <= r.top,
-            (false, false) => p.y >= r.bottom - 1,
-            (true, true) => p.x <= r.left,
-            (true, false) => p.x >= r.right - 1,
+            (false, true) => p.y < r.top + FRANJA,
+            (false, false) => p.y >= r.bottom - FRANJA,
+            (true, true) => p.x < r.left + FRANJA,
+            (true, false) => p.x >= r.right - FRANJA,
         }
     }
 
     /// La zona sensible solo existe con la barra guardada y sin una aplicacion a pantalla completa delante.
     pub unsafe fn colocar_zona(&mut self, r: &RECT, tapada: bool) {
+        const FRANJA: i32 = 1;
         let lugar = (!self.asomada && !tapada).then(|| match (vertical(r), arriba(r)) {
-            (false, a) => (r.left, if a { r.top } else { r.bottom - 1 }, r.right - r.left, 1),
-            (true, a) => (if a { r.left } else { r.right - 1 }, r.top, 1, r.bottom - r.top),
+            (false, a) => (r.left, if a { r.top } else { r.bottom - FRANJA }, r.right - r.left, FRANJA),
+            (true, a) => (if a { r.left } else { r.right - FRANJA }, r.top, FRANJA, r.bottom - r.top),
         });
         if lugar == self.puesta {
             return;
@@ -217,6 +219,13 @@ impl Ocultar {
             None => {
                 ShowWindow(self.zona, SW_HIDE);
             }
+        }
+    }
+
+    /// Reafirma la franja sensible encima de ventanas TOPMOST (como TeamViewer o editores 3D) al cambiar el foco.
+    pub unsafe fn reafirmar_zona(&self) {
+        if !self.asomada && self.puesta.is_some() {
+            SetWindowPos(self.zona, -1isize as HWND, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
 }

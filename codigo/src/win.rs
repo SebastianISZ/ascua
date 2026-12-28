@@ -424,6 +424,7 @@ extern "system" {
     pub fn GetProcessTimes(proceso: HANDLE, creacion: *mut FILETIME, salida: *mut FILETIME, nucleo: *mut FILETIME, usuario: *mut FILETIME) -> BOOL;
     pub fn K32GetProcessMemoryInfo(proceso: HANDLE, info: *mut PROCESS_MEMORY_COUNTERS_EX, tam: u32) -> BOOL;
     pub fn LoadLibraryExW(lpLibFileName: *const u16, hFile: HANDLE, dwFlags: u32) -> HANDLE;
+    pub fn FreeLibrary(hModule: HANDLE) -> BOOL;
     pub fn GetProcAddress(hModule: HANDLE, lpProcName: *const u8) -> *mut c_void;
     pub fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> BOOL;
     pub fn GetDiskFreeSpaceExW(

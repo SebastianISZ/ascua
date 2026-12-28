@@ -56,16 +56,18 @@ pub fn oscuro() -> bool {
     OSC.load(Ordering::Relaxed)
 }
 
-/// Vuelve a leer el modo de Windows. Devuelve true si cambio el aspecto de Ascua.
+/// Vuelve a leer el modo de Windows. Devuelve true si cambio el aspecto de Ascua o de la barra.
 pub fn refrescar() -> bool {
-    OSC_BARRA.store(windows_oscuro("SystemUsesLightTheme"), Ordering::Relaxed);
+    let barra_oscura = windows_oscuro("SystemUsesLightTheme");
+    let mut cambio = OSC_BARRA.swap(barra_oscura, Ordering::Relaxed) != barra_oscura;
     let nuevo = decidir(ELEGIDO.load(Ordering::Relaxed), windows_oscuro("AppsUseLightTheme"));
-    let mut cambio = OSC.swap(nuevo, Ordering::Relaxed) != nuevo;
-    // El fondo de pantalla se revisa como mucho cada 8 s y solo se vuelve a leer si cambio el archivo.
+    cambio |= OSC.swap(nuevo, Ordering::Relaxed) != nuevo;
+    // El fondo de pantalla se revisa como mucho cada 8 s (o cada 45 s si no hay motor animado) y solo se relee si cambio.
     let ahora = unsafe { GetTickCount64() };
     if ahora >= PROXIMA.load(Ordering::Relaxed) {
-        PROXIMA.store(ahora + 8000, Ordering::Relaxed);
         cambio |= leer_fondo();
+        let intervalo = if HUELLA.lock().ok().is_some_and(|h| h.starts_with("motor")) { 8000 } else { 45_000 };
+        PROXIMA.store(ahora + intervalo, Ordering::Relaxed);
     }
     cambio
 }

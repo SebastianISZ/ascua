@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 const DLL_NOMBRE: &str = "ascua_tap.dll";
-const CLSID_ASCUA_TAP: Guid = Guid(0xA5C0_A7A9, 0x1101, 0x4E42, [0x9B, 0x31, 0x7A, 0x5C, 0x0A, 0x20, 0x26, 0x01]);
+// Debe coincidir exactamente con CLSID_ASCUA_TAP en tap/src/com.rs.
+const CLSID_ASCUA_TAP: Guid = Guid(0x7A4C_91E2, 0x5B3D, 0x4F81, [0x92, 0xA6, 0x1E, 0x84, 0xC3, 0x50, 0xD7, 0x2B]);
 const SIN_CONSOLA: u32 = 0x0800_0000;
 const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
 const MAX_FALLOS_POR_PID: u8 = 2;
@@ -147,7 +148,7 @@ fn dll_preparada() -> Option<&'static Path> {
                 .metadata()
                 .ok()
                 .zip(origen.metadata().ok())
-                .is_some_and(|(a, b)| a.len() == b.len());
+                .is_some_and(|(a, b)| a.len() == b.len() && a.modified().ok() >= b.modified().ok());
             if !igual {
                 if std::fs::copy(&origen, &dest).is_err() {
                     let alt = base.join(format!("ascua_tap_{ver}_{}.dll", std::process::id()));
@@ -238,7 +239,9 @@ fn ejecutar_con_guardia(p: Peticion) {
     }
 
     if let Some(pid) = sp {
-        let necesita = !solo_faltantes || PID_INICIO.load(Ordering::Acquire) != pid;
+        let agotado = solo_faltantes
+            && FALLOS.lock().ok().is_some_and(|f| f.pid_inicio == pid && f.n_inicio >= MAX_FALLOS_POR_PID);
+        let necesita = !agotado && (!solo_faltantes || PID_INICIO.load(Ordering::Acquire) != pid);
         if necesita {
             if enviar_orden(dll, pid, &orden) {
                 PID_INICIO.store(if es_aplicar { pid } else { 0 }, Ordering::Release);
@@ -259,7 +262,9 @@ fn ejecutar_con_guardia(p: Peticion) {
         }
     }
     if let Some(pid) = sh {
-        let necesita = !solo_faltantes || PID_BUSQUEDA.load(Ordering::Acquire) != pid;
+        let agotado = solo_faltantes
+            && FALLOS.lock().ok().is_some_and(|f| f.pid_busqueda == pid && f.n_busqueda >= MAX_FALLOS_POR_PID);
+        let necesita = !agotado && (!solo_faltantes || PID_BUSQUEDA.load(Ordering::Acquire) != pid);
         if necesita {
             if enviar_orden(dll, pid, &orden) {
                 PID_BUSQUEDA.store(if es_aplicar { pid } else { 0 }, Ordering::Release);
@@ -294,10 +299,13 @@ fn encolar(p: Peticion) {
         return;
     }
     if let Ok(mut slot) = PENDIENTE.lock() {
-        *slot = Some(p);
+        *slot = match (*slot, p) {
+            (Some(Peticion::AplicarTodos(_)), Peticion::AplicarFaltantes(perfil)) => Some(Peticion::AplicarTodos(perfil)),
+            (_, nueva) => Some(nueva),
+        };
     }
     if HILO_EN_MARCHA.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-        let _ = std::thread::Builder::new().name("ascua-tap".into()).spawn(|| {
+        let spawned = std::thread::Builder::new().name("ascua-tap".into()).spawn(|| {
             loop {
                 let sig = PENDIENTE.lock().ok().and_then(|mut s| s.take());
                 match sig {
@@ -312,6 +320,9 @@ fn encolar(p: Peticion) {
                 }
             }
         });
+        if spawned.is_err() {
+            HILO_EN_MARCHA.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -347,22 +358,15 @@ pub fn restaurar_en_panico() {
 }
 
 /// Si Windows reinicio `StartMenuExperienceHost.exe` o `SearchHost.exe`, reaplica solo en el host que cambio.
-/// Si no hay DLL, los PIDs no cambiaron o el host agoto sus reintentos, no hace nada (0 % CPU).
+/// Toda la comprobacion corre en el hilo `ascua-tap` para no bloquear nunca el hilo principal de UI.
 pub fn sincronizar_si_reinicio(perfil: PerfilInicio) {
-    if CERRANDO.load(Ordering::Acquire) || dll_preparada().is_none() {
+    if CERRANDO.load(Ordering::Acquire) {
         return;
     }
-    let (sp, sh) = buscar_pids();
-    let (agotado_sp, agotado_sh) = FALLOS
-        .lock()
-        .ok()
-        .map(|f| (sp == Some(f.pid_inicio) && f.n_inicio >= MAX_FALLOS_POR_PID, sh == Some(f.pid_busqueda) && f.n_busqueda >= MAX_FALLOS_POR_PID))
-        .unwrap_or((false, false));
-    let cambio_sp = !agotado_sp && sp.is_some_and(|p| p != PID_INICIO.load(Ordering::Acquire));
-    let cambio_sh = !agotado_sh && sh.is_some_and(|p| p != PID_BUSQUEDA.load(Ordering::Acquire));
-    if cambio_sp || cambio_sh {
-        encolar(Peticion::AplicarFaltantes(perfil));
+    if DLL_LISTA.get().is_some_and(|o| o.is_none()) {
+        return;
     }
+    encolar(Peticion::AplicarFaltantes(perfil));
 }
 
 #[cfg(test)]

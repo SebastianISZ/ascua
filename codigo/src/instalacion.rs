@@ -559,15 +559,22 @@ fn apartar(exe: &Path) {
 /// Lo que es de la persona y no del equipo: arranque, acceso del escritorio y, si lo pidio, sus ajustes. Sin permisos.
 pub fn retirar_de_la_persona(dir: &Path, ajustes: bool) {
     let exe = dir.join("ascua.exe");
-    if leer_texto(HKCU, RUN, "Ascua").is_some_and(|o| Path::new(o.trim().trim_matches('"')) == exe) {
+    let exe_txt = exe.to_string_lossy();
+    if leer_texto(HKCU, RUN, "Ascua").is_some_and(|o| o.trim().trim_matches('"').eq_ignore_ascii_case(&exe_txt)) {
         unsafe { RegDeleteKeyValueW(HKCU, w(RUN).as_ptr(), w("Ascua").as_ptr()) };
     }
     if let Some(l) = escritorio().filter(|l| l.is_file() && destino_acceso(l).is_some_and(|d| dentro(&d, dir))) {
         _ = std::fs::remove_file(l);
     }
-    if let Some(d) = conocida(0x1C).filter(|_| ajustes) {
-        _ = std::fs::remove_file(d.join("Ascua\\ascua.cfg"));
+    if let Some(d) = conocida(0x1C) {
+        // Cache binaria de ascua_tap.dll: se limpia siempre al desinstalar (no son ajustes del usuario).
         _ = std::fs::remove_dir_all(d.join("Ascua\\tap"));
+        if ajustes {
+            for f in ["ascua.cfg", "estante.txt", "centro.txt", "colores.txt"] {
+                _ = std::fs::remove_file(d.join("Ascua").join(f));
+            }
+            _ = std::fs::remove_dir_all(d.join("Ascua\\estante-capturas"));
+        }
         _ = std::fs::remove_dir(d.join("Ascua")); // solo si queda vacia
     }
 }
